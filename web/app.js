@@ -92,7 +92,7 @@ function wait(ms,signal){
 }
 // Keep HTML text in memory only. Send one report across WASM boundary on demand.
 const reports=new Map(),maxText=64000,maxCache=4000000,drawn=new Map()
-let cachedChars=0,textRequest
+let cachedChars=0,textRequest,drawnFolder
 function forget(url){
  const old=reports.get(url)
  if(old){cachedChars-=old.text.length;reports.delete(url)}
@@ -101,6 +101,7 @@ function resetReports(){
  textRequest?.abort()
  reports.clear()
  drawn.clear()
+ drawnFolder=undefined
  cachedChars=0
 }
 function robotsTags(doc,r){
@@ -112,14 +113,22 @@ function drawnChecks(doc,url,base){
  const marked=doc.querySelector('meta[name="generator" i][content="drawnui prerender" i]')
  const stat=doc.getElementById?.('dui-static')||doc.querySelector('#dui-static')
  if(!marked&&!stat)return []
- const notes=[],folder=new URL('./',base).href
+ // The app's folder from the page's own route and address, never from its base (a wrong base is
+ // one of the faults to find): a route page sits at <folder><address>/, the home page at <folder>.
+ const page=url.split(/[?#]/)[0].replace(/index\.html$/,'')
+ const route=doc.querySelector('meta[name="dui-route" i]')?.content
+ let map={};try{map=JSON.parse(doc.querySelector('#dui-pages')?.textContent||'{}')}catch{}
+ const slug=route&&map[route]
+ const folder=slug&&page.endsWith('/'+slug+'/')?page.slice(0,-slug.length-1):route?new URL('../',page).href:new URL('./',page).href
+ drawnFolder??=folder
+ const notes=[]
  const count=(sel)=>doc.querySelectorAll(sel).length
  const keys=['description','og:title','og:description','og:url','og:image','og:image:alt','twitter:title','twitter:description','twitter:image','twitter:image:alt']
  const twice=[['title',count('title')],['base',count('base')],['canonical',count('link[rel~="canonical" i]')]]
  for(const k of keys)twice.push([k,count(`meta[name="${k}" i],meta[property="${k}" i]`)])
  const dup=twice.filter(([,n])=>n>1).map(([k,n])=>k+' ×'+n)
  if(dup.length)notes.push('DrawnUI · duplicate head tags: '+dup.join(', '))
- if(url.split(/[?#]/)[0].replace(/index\.html$/,'')!==folder&&!doc.querySelector('meta[name="dui-route" i]'))notes.push('DrawnUI · route page without dui-route meta')
+ if(page!==drawnFolder&&!route)notes.push('DrawnUI · route page without dui-route meta')
  const canonical=doc.querySelector('link[rel~="canonical" i]')?.getAttribute('href')
  if(canonical){try{if(new URL(canonical,base).href!==url.split('#')[0])notes.push('DrawnUI · canonical '+new URL(canonical,base).href+' is not this page')}catch{}}
  const text=(n)=>(n?.textContent||'').replace(/\s+/g,' ').trim()
@@ -262,7 +271,7 @@ async function crawl(seed,signal,max,depth,delay,keep,modified){
  }
  if(drawn.size)try{
   // DrawnUI pages: the sitemap next to the app lists the pages the crawl reached, and no others.
-  const folder=new URL('./',[...drawn.keys()][0]).href,listed=new Set()
+  const folder=drawnFolder,listed=new Set()
   for(const name of ['sitemap.xml','sitemap-pages.xml']){
    const m=await request(new URL(name,folder).href,signal)
    if(m.ok)for(const x of (await read(m)).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g))listed.add(x[1].replace(/&amp;/g,'&'))
