@@ -1,6 +1,6 @@
 # DrawnUI SiteCheck
 
-Free browser sitemap generator. Open SiteCheck.html directly for offline import, demo and export. For direct crawling, copy dist contents to any static folder on your website. Serve .wasm as application/wasm. No accounts, proxy, database or application server required.
+Check social previews, inspect crawler text and generate XML sitemaps in your browser. Open SiteCheck.html directly for offline import and export. New scan clears both inputs and keeps crawl settings. For direct crawling, copy dist contents to any static folder on your website. Serve .wasm as application/wasm. No accounts, proxy, database or application server required.
 
 ## Browser limits
 
@@ -30,10 +30,16 @@ Layout changes at 370, 620 and 980 logical pixels. Short windows omit artwork. W
 
 Select page text by dragging, double-clicking or long pressing. Use standard copy shortcut or context menu. Buttons and checkboxes expose named actions. Focus, status and selected counts are available through DrawnUI accessibility tree.
 
-Run browser checks from project root with Node, Playwright and Chrome installed using node test.cjs. Tests start ephemeral loopback fixture and isolated browser profile.
+Run browser checks from project root with Node, Playwright and Chrome installed using node test.cjs. When changing homepage copy, update metadata and expected copy in test.cjs together. Tests check prerendered HTML with JavaScript disabled, Open Graph and X cards, canonical URL, robots.txt and sitemap.xml. Tests start ephemeral loopback fixture and isolated browser profile.
 
 ## Social previews
 
 Starting URL appears above crawl progress. Cards use OG fields first, then Twitter Card fields and HTML title or description. Use Inspect preview for full text. Preview images may load directly from external hosts, including when restoring local history. These are estimates from initial HTML. Social platforms may use different crops or cached tags.
 
-Imported lists stay offline until Check social previews is selected. This checks every imported URL in order, respecting wildcard robots rules and request delay. CORS or redirects can prevent inspection. Checks leave selection and sitemap output unchanged.
+Imported lists stay offline until Check pages is selected. This checks every imported URL in order, respecting wildcard robots rules and request delay. CORS or redirects can prevent inspection. Checks leave selection and sitemap output unchanged.
+
+## Crawler text
+
+Choose Crawler text beside any checked URL. Excluded pages lets you inspect HTML omitted from sitemap because of robots directives or canonical hints. Text comes from initial HTML, including prerendered content. Extraction skips scripts, styles, hidden attributes and inline display:none or visibility:hidden. External CSS, JavaScript, canvas pixels, image recognition and search engine indexing decisions are outside this preview. Cross-origin servers must expose X-Robots-Tag for browsers to read it.
+
+Reports stay in memory for current scan only, with up to 64,000 source text characters per page and four million body characters across pages. Copy text includes all retained text across preview sections. For restored or evicted reports, Fetch page repeats robots and page requests. For Google-rendered HTML, use [URL Inspection](https://support.google.com/webmasters/answer/9012289).

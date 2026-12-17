@@ -90,6 +90,83 @@ function wait(ms,signal){
  signal.addEventListener('abort',abort,{once:true})
  })
 }
+// Keep HTML text in memory only. Send one report across WASM boundary on demand.
+const reports=new Map(),maxText=64000,maxCache=4000000
+let cachedChars=0,textRequest
+function forget(url){
+ const old=reports.get(url)
+ if(old){cachedChars-=old.text.length;reports.delete(url)}
+}
+function resetReports(){
+ textRequest?.abort()
+ reports.clear()
+ cachedChars=0
+}
+function robotsTags(doc,r){
+ return [r.headers.get('x-robots-tag'),...Array.from(doc.querySelectorAll('meta[name="robots" i]'),m=>m.content)].filter(Boolean).join(', ')
+}
+function report(doc,r,url,base){
+ const notes=[],lines=[]
+ let line='',size=0,headings=0,cut=false
+ function flush(){
+  if(line.trim())lines.push(line.trim())
+  line=''
+ }
+ function walk(node){
+  if(cut)return
+  if(node.nodeType===3){
+   const part=node.data.replace(/\s+/g,' ')
+   size+=part.length
+   line+=part.slice(0,Math.max(0,maxText-size+part.length))
+   cut=size>maxText
+   return
+  }
+  if(node.nodeType!==1)return // Skip comments, including prerender markers.
+  const tag=node.localName
+  if(/^(script|style|template|title|noscript|iframe|object|svg|head)$/.test(tag)||node.hasAttribute('hidden')||node.style?.display==='none'||node.style?.visibility==='hidden')return
+  const block=/^(address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)$/.test(tag)
+  if(block)flush()
+  if(tag==="a"&&node.previousSibling?.localName==="a")line+=" "
+  if(/^h[1-6]$/.test(tag))headings++
+  for(let child=node.firstChild;child&&!cut;child=child.nextSibling)walk(child)
+  if(block)flush()
+ }
+ for(const node of doc.childNodes)walk(node)
+ flush()
+ const text=lines.join('\n').replace(/ +/g,' ')
+ if(!text)notes.push('No readable body text found. Check server rendering or prerendering.')
+ if(doc.querySelector('canvas'))notes.push('Canvas detected. Drawn pixels are missing from HTML text.')
+ if(doc.querySelector('script')&&text.length<150)notes.push('Limited HTML text. Scripts may supply most content.')
+ if(cut)notes.push('Large page. Preview, counts and copy cover first 64,000 source text characters only.')
+ const canonical=doc.querySelector('link[rel~="canonical" i]')?.getAttribute('href')
+ const tags=robotsTags(doc,r)
+ if(tags)notes.push('Robots · '+tags.slice(0,500))
+ const google=Array.from(doc.querySelectorAll('meta[name="googlebot" i]'),m=>m.content).join(', ')
+ if(google)notes.push('Googlebot · '+google.slice(0,500))
+ if(canonical){
+  try{notes.push('Canonical · '+normalize(canonical,base).href)}
+  catch{notes.push('Invalid canonical URL')}
+ }
+ const title=doc.querySelector('title')?.textContent.trim()
+ const description=doc.querySelector('meta[name="description" i]')?.content.trim()
+ notes.push('Title · '+(title?.slice(0,300)||'Missing'),'Description · '+(description?.slice(0,500)||'Missing'))
+ const words=text.match(/\S+/g)?.length||0
+ const summary=words+' words · '+headings+' headings · HTTP '+r.status
+ forget(url)
+ while(cachedChars+text.length>maxCache)forget(reports.keys().next().value)
+ reports.set(url,{text,summary,notes})
+ cachedChars+=text.length
+}
+async function fetchText(url,delay){
+ textRequest?.abort()
+ const task=textRequest=new AbortController()
+ try{
+  await inspect([url],delay,task.signal,true)
+ }catch(e){
+  if(!task.signal.aborted)emit('text',url,{error:e instanceof TypeError?'Check URL and CORS permissions.':e.message})
+ }
+}
+
 async function crawl(seed,signal,max,depth,delay,keep,modified){
  const root=normalize(seed,undefined,keep)
  emit('main',root.href,null)
@@ -122,15 +199,16 @@ async function crawl(seed,signal,max,depth,delay,keep,modified){
  // Template contents are inert, including scripts and embedded resources.
  const template=document.createElement('template');template.innerHTML=html
  const doc=template.content
- const directives=[r.headers.get('x-robots-tag'),...Array.from(doc.querySelectorAll('meta[name="robots" i]'),m=>m.content)].join(',').toLowerCase().split(/[\s,]+/)
+ const directives=robotsTags(doc,r).toLowerCase().split(/[\s,]+/)
  let base=url
  try{base=new URL(doc.querySelector('base[href]')?.getAttribute('href')??'',url).href}catch{}
+ report(doc,r,url,base)
  const meta=extract(doc,base);cards.set(url,meta);if(level===0)emit('main',url,meta)
  const canonical=doc.querySelector('link[rel~="canonical" i]')?.getAttribute('href')
  let duplicate=false
  try{duplicate=!!canonical&&normalize(canonical,base,keep).href!==url}catch{}
  if(!duplicate&&!directives.some(x=>['none','noindex'].includes(x)))rows.push([url,modified?date(r.headers.get('last-modified')):''])
- else skipped++
+ else {meta.excluded=true;skipped++}
  if(level>=depth||directives.some(x=>['none','nofollow'].includes(x)))continue
  const links=[]
  for(const a of doc.querySelectorAll('a[href],area[href]')){
@@ -181,11 +259,11 @@ function save(record){
 }
 function finish(rows){
  const pages=Array.from(new Map(rows.map(row=>[row[0],row])).values())
- if(!pages.length)throw Error(issues[0]||'No indexable pages found.')
+ if(!pages.length&&!cards.size)throw Error(issues[0]||'No indexable pages found.')
  activeRecord={time:Date.now(),pages,issues,cards:[...cards],mainURL:cards.keys().next().value||''}
- emit('results',activeRecord);save(activeRecord)
+ emit('results',activeRecord);if(pages.length)save(activeRecord)
 }
-async function inspect(urls,delay,signal){
+async function inspect(urls,delay,signal,textOnly=false){
  const origin=normalize(urls[0]).origin
  const robots=await request(origin+'/robots.txt',signal)
  if(!robots.ok&&![404,410].includes(robots.status))throw Error('Cannot verify robots.txt.')
@@ -205,12 +283,16 @@ async function inspect(urls,delay,signal){
  const t=document.createElement('template');t.innerHTML=await read(r)
  let base=url
  try{base=new URL(t.content.querySelector('base[href]')?.getAttribute('href')||url,url).href}catch{}
+ signal.throwIfAborted()
+ report(t.content,r,url,base)
  data=extract(t.content,base)
  }catch(e){
  if(signal.aborted||e.message.includes('requested a pause'))throw e
  data={error:e instanceof TypeError?'Blocked or unreachable':e.message}
  }
  }
+ signal.throwIfAborted()
+ if(textOnly)return emit("text",url,reports.get(url)||data)
  cards.set(url,data)
  emit('card',url,data,++checked+' of '+urls.length+' checked')
  }
@@ -219,6 +301,10 @@ async function execute([action,arg,...options]){
  try{
  switch(action){
  case 'file':picker.click();return
+ case 'reset':
+ controller?.abort();controller=null;resetReports();cards.clear();activeRecord=null;rust('reset');return
+ case 'text':return emit('text',arg,reports.get(arg)||{})
+ case 'fetchText':return fetchText(arg,options[0])
  case 'stop':controller?.abort();return
  case 'download':{
  const a=document.createElement('a')
@@ -228,21 +314,23 @@ async function execute([action,arg,...options]){
  case 'history':return emit('history',historyData().map(r=>[new URL(r.pages[0][0]).host,r.pages.length,new Date(r.time).toLocaleString()]))
  case 'clear':localStorage.removeItem(historyKey);localStorage.removeItem(legacyKey);return emit('history',[])
  case 'restore':
+ resetReports()
  activeRecord=historyData()[arg]
  if(!activeRecord)throw Error('History item no longer available.')
  cards=new Map(activeRecord.cards||[]);return emit('results',activeRecord)
  case 'inspect':{
- controller=new AbortController()
+ const task=controller=new AbortController()
  let status='Checks complete'
- try{await inspect(arg,options[0],controller.signal)}
- catch(e){status=controller.signal.aborted?'Stopped':e instanceof TypeError?'Check URL and CORS permissions.':e.message}
+ try{await inspect(arg,options[0],task.signal)}
+ catch(e){status=task.signal.aborted?'Stopped':e instanceof TypeError?'Check URL and CORS permissions.':e.message}
+ if(controller!==task)return
  controller=null
  if(activeRecord){activeRecord.cards=[...cards];activeRecord.mainURL=cards.keys().next().value||'';save(activeRecord)}
  return emit('checked',status)
  }
  case 'import':
  case 'crawl':{
- rust('reset');cards.clear();issues=[]
+ resetReports();rust('reset');cards.clear();issues=[]
  if(action==='import')return finish(parse(arg))
  if(/^[a-z]+:\/\//i.test(arg)&&!/^https?:/i.test(arg))throw Error('Use HTTP or HTTPS.')
  const url=normalize(/^https?:\/\//i.test(arg.trim())?arg.trim():'https://'+arg.trim())

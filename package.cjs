@@ -11,7 +11,10 @@ fs.copyFileSync('DrawnUI-LICENSE.txt','dist/DrawnUI-LICENSE.txt')
 // Search engines: the desktop build writes the page's text into dist/index.html, plus robots.txt (crawlers
 // skip the wasm) and sitemap.xml. Needs cargo build --release for the host first.
 const exe=path.join(metadata.target_directory,'release','sitecheck'+(process.platform==='win32'?'.exe':''))
-execFileSync(exe,[],{stdio:'inherit',env:{...process.env,DRAWNUI_PRERENDER:path.resolve('dist'),DRAWNUI_SITE_URL:process.env.SITECHECK_URL||'https://sitecheck.drawnui.net/'}})
+const site=new URL(process.env.SITECHECK_URL||'https://sitecheck.drawnui.net/')
+const index=fs.readFileSync('web/index.html','utf8')
+fs.writeFileSync('dist/index.html',index.replaceAll('https://sitecheck.drawnui.net/og.png',()=>new URL('og.png',site).href))
+execFileSync(exe,[],{stdio:'inherit',env:{...process.env,DRAWNUI_PRERENDER:path.resolve('dist'),DRAWNUI_SITE_URL:site.href}})
 fs.rmSync('dist/index.template.html',{force:true})
 const read=(file,encoding='utf8')=>fs.readFileSync('dist/'+file,encoding)
 const html=read('index.html')
