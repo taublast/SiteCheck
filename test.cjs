@@ -14,7 +14,7 @@ async function checkSeo(browser,base){
  try{
   await page.goto(base)
   const site=new URL(process.env.SITECHECK_URL||'https://sitecheck.drawnui.net/').href
-  const image=new URL('og.png',site).href
+  const image=new URL('og.jpg',site).href
   const title='DrawnUI SiteCheck · Sitemaps, Social Previews & Crawler Text'
   const description='Test your site in seconds: check Open Graph and X cards, see page text before JavaScript runs and download XML sitemaps for free in your browser.'
   const alt='DrawnUI SiteCheck showing sitemap results and social card preview'
@@ -45,9 +45,11 @@ async function checkSeo(browser,base){
   for(const robots of await page.locator('meta[name="robots" i],meta[name="googlebot" i]').evaluateAll(nodes=>nodes.map(n=>n.content))){
    assert.doesNotMatch(robots,/\b(noindex|none)\b/i)
   }
-  const png=fs.readFileSync('dist/og.png')
-  assert.equal(png.subarray(1,4).toString(),'PNG')
-  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1200,630])
+  const jpg=fs.readFileSync('dist/og.jpg')
+  assert.equal(jpg.readUInt16BE(0),0xffd8)
+  let at=2,size
+  while(at<jpg.length){const marker=jpg.readUInt16BE(at);if(marker>=0xffc0&&marker<=0xffc3){size=[jpg.readUInt16BE(at+7),jpg.readUInt16BE(at+5)];break}at+=2+jpg.readUInt16BE(at+2)}
+  assert.deepEqual(size,[1200,630])
   const rules=fs.readFileSync('dist/robots.txt','utf8')
   assert(rules.includes('Sitemap: '+new URL('sitemap.xml',site).href))
   assert.doesNotMatch(rules,/^Disallow:[ \t]*\/(?:\*|\$)?[ \t]*$/im)
@@ -65,7 +67,7 @@ const hits=[],times=[]
 const server=http.createServer((req,res)=>{
  const u=req.url
  const path='dist'+(u==='/'?'/index.html':u)
- if(/^\/[\w.-]+$/.test(path.slice(4))&&!['/robots.txt','/sitemap.xml'].includes(u)&&fs.existsSync(path)){res.setHeader('Content-Type',({wasm:'application/wasm',js:'text/javascript',html:'text/html',css:'text/css',svg:'image/svg+xml',png:'image/png',txt:'text/plain',ico:'image/x-icon',webmanifest:'application/manifest+json'})[path.split('.').pop()]);return res.end(fs.readFileSync(path))}
+ if(/^\/[\w.-]+$/.test(path.slice(4))&&!['/robots.txt','/sitemap.xml'].includes(u)&&fs.existsSync(path)){res.setHeader('Content-Type',({wasm:'application/wasm',js:'text/javascript',html:'text/html',css:'text/css',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',txt:'text/plain',ico:'image/x-icon',webmanifest:'application/manifest+json'})[path.split('.').pop()]);return res.end(fs.readFileSync(path))}
  if(u==='/photo.svg'){res.setHeader('Content-Type','image/svg+xml');return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="teal"/></svg>')}
  hits.push(u);times.push(Date.now())
  res.setHeader('Content-Type','text/html')

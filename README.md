@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/og.png" alt="DrawnUI SiteCheck: sitemap and link preview checker" width="800">
+  <img src="web/og.jpg" alt="DrawnUI SiteCheck: sitemap and link preview checker" width="800">
 </p>
 
 <h1 align="center">DrawnUI SiteCheck</h1>
