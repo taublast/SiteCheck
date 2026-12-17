@@ -65,7 +65,7 @@ const hits=[],times=[]
 const server=http.createServer((req,res)=>{
  const u=req.url
  const path='dist'+(u==='/'?'/index.html':u)
- if(/^\/[\w.-]+$/.test(path.slice(4))&&!['/robots.txt','/sitemap.xml'].includes(u)&&fs.existsSync(path)){res.setHeader('Content-Type',({wasm:'application/wasm',js:'text/javascript',html:'text/html',css:'text/css',svg:'image/svg+xml',png:'image/png',txt:'text/plain'})[path.split('.').pop()]);return res.end(fs.readFileSync(path))}
+ if(/^\/[\w.-]+$/.test(path.slice(4))&&!['/robots.txt','/sitemap.xml'].includes(u)&&fs.existsSync(path)){res.setHeader('Content-Type',({wasm:'application/wasm',js:'text/javascript',html:'text/html',css:'text/css',svg:'image/svg+xml',png:'image/png',txt:'text/plain',ico:'image/x-icon',webmanifest:'application/manifest+json'})[path.split('.').pop()]);return res.end(fs.readFileSync(path))}
  if(u==='/photo.svg'){res.setHeader('Content-Type','image/svg+xml');return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="teal"/></svg>')}
  hits.push(u);times.push(Date.now())
  res.setHeader('Content-Type','text/html')
