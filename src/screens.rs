@@ -714,10 +714,7 @@ fn start(a: &State) -> Build<SkiaLayout> {
         );
     }
     if prerender() {
-        items.push(heading("How it works").into());
-        for line in HELP {
-            items.push(ink(line).fill_x().into());
-        }
+        append_guide(&mut items);
     }
     stack()
         .spacing(if a.tiny {
@@ -1365,14 +1362,30 @@ fn results(a: &mut State) -> Build<SkiaLayout> {
     };
     stack().children((hero(a), content))
 }
-const HELP: [&str; 6] = [
-    "Enter website URL. Only scan sites you own or have permission to inspect.",
-    "DrawnUI SiteCheck checks robots.txt and follows same-origin HTML links. Redirects and JavaScript-generated links are skipped. Cross-origin requests require CORS permission.",
-    "If access is blocked, import sitemap XML or paste URLs. Imported lists stay offline until you choose Check pages or Fetch page.",
-    "Preview cards use Open Graph, X / Twitter and HTML fallback fields. External image hosts may receive requests, including on history restore.",
-    "Crawler text shows readable text from initial HTML. JavaScript may add content later. Search engines decide what to index.",
-    "Review selected URLs and download XML or plain text. Publish sitemap.xml at site root. Recent results stay on this device until cleared or evicted.",
+const GUIDE_TITLE: &str = "How to use SiteCheck";
+const GUIDE: [&str; 5] = [
+    "1. Enter your website URL and choose Scan website. Only scan sites you own or have permission to inspect.",
+    "2. To start from saved URLs, choose Import URLs, paste links or select XML or TXT, then choose Generate sitemap. Choose Check pages to fetch previews and text.",
+    "3. Choose Inspect preview to review Open Graph and X cards. Choose Crawler text to read page text before JavaScript runs. Check Excluded pages for noindex or canonical hints.",
+    "4. Select URLs to include, choose Preview, then Download XML. Publish sitemap.xml at site root. Switch format to TXT for plain URLs.",
+    "5. Choose New scan to check another site. Choose History on home screen to reopen saved results.",
 ];
+const HELP: [&str; 4] = [
+    "SiteCheck checks robots.txt and follows same-origin HTML links. Redirects and JavaScript-generated links are skipped. Cross-origin requests require CORS permission.",
+    "Social previews use Open Graph, X and HTML fallback fields. External image hosts may receive requests, including on history restore.",
+    "Search engines may render JavaScript and decide what to index. Crawler text only shows initial HTML.",
+    "Recent results stay on this device until cleared or evicted. Page text stays in memory during current scan.",
+];
+fn append_guide(items: &mut Vec<Detached>) {
+    items.push(heading(GUIDE_TITLE).into());
+    for line in GUIDE {
+        items.push(ink(line).fill_x().into())
+    }
+    items.push(heading("How it works").into());
+    for line in HELP {
+        items.push(ink(line).fill_x().into())
+    }
+}
 /// The desktop build writing the web page's text for search engines (DRAWNUI_PRERENDER): it shows
 /// what the web build shows, plus the "How it works" text that the web page opens on request.
 fn prerender() -> bool {
@@ -1382,10 +1395,7 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
     let mut pieces: Vec<Detached> = vec![];
     match a.overlay.as_str() {
         "help" => {
-            pieces.push(heading("How it works").into());
-            for line in HELP {
-                pieces.push(ink(line).fill_x().into())
-            }
+            append_guide(&mut pieces);
             pieces.push(
                 SkiaLabel::new("Built with DrawnUI")
                     .font_size(15)

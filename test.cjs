@@ -1,6 +1,14 @@
 const {chromium}=require('playwright')
 const fs=require('fs'),http=require('http'),assert=require('assert')
 // Check shipped HTML with scripts disabled so DrawnUI cannot mask missing prerendered content.
+function checkGuide(text){
+ const steps=['How to use SiteCheck','1. Enter your website URL','2. To start from saved URLs','3. Choose Inspect preview','4. Select URLs to include','5. Choose New scan','reopen saved results.']
+ let pos=-1
+ for(const step of steps){
+  pos=text.indexOf(step,pos+1)
+  assert(pos>=0,'Missing or misplaced usage instructions: '+step)
+ }
+}
 async function checkSeo(browser,base){
  const page=await browser.newPage({javaScriptEnabled:false})
  try{
@@ -20,6 +28,7 @@ async function checkSeo(browser,base){
   await expectOne('h1','Sitemaps & Social Previews')
   await expectOne('head link[rel="canonical"]',site,'href')
   const main=await page.locator('main').textContent()
+  checkGuide(main)
   assert(main.includes('Check Open Graph and X cards, see page text before JavaScript runs, and download XML sitemaps.'))
   assert.doesNotMatch(main,/Try demo|XML Sitemap Generator/i)
   const tags={
@@ -98,6 +107,7 @@ server.listen(0,'127.0.0.1',async()=>{
  }
  await page.waitForTimeout(1200);await activate('How it works')
  await see('Back')
+ await see('How to use SiteCheck','heading')
  await page.keyboard.press('Escape')
  await see('Scan website')
  await page.route('https://sitecheck.drawnui.net/**',route=>route.abort())
@@ -191,6 +201,11 @@ server.listen(0,'127.0.0.1',async()=>{
  await activate('Excluded pages (1)')
  await tap('Copy text')
  await page.waitForFunction(async()=> (await navigator.clipboard.readText()).includes('Sitemaps & Social Previews'))
+ checkGuide(await page.evaluate(()=>navigator.clipboard.readText()))
+ await page.mouse.move(620,620)
+ await page.mouse.wheel(0,1400)
+ await page.waitForTimeout(1200)
+ checkGuide(await page.locator('body').ariaSnapshot())
  assert.deepEqual(errors,[])
  console.log('All browser checks passed')
  }catch(e){
