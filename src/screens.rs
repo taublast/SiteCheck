@@ -1413,7 +1413,9 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                     .on_hovered(|me, _: &mut State, _, on| {
                         me.set_text_color(if on { Color::new(0xff193cb5) } else { ACCENT })
                     })
-                    .on_tapped(|_, _: &mut State, cx| cx.open_url("https://drawnui.net/articles/rust/"))
+                    .on_tapped(|_, _: &mut State, cx| {
+                        cx.open_url("https://drawnui.net/articles/rust/")
+                    })
                     .into(),
             );
         }
