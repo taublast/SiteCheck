@@ -1,0 +1,1331 @@
+use super::*;
+use drawnui::{Detached, PopupId, PopupWindowOptions};
+use std::collections::HashMap;
+const BG: Color = Color::new(0xfff6f8fe);
+const PAPER: Color = Color::WHITE;
+const NAVY: Color = Color::new(0xff14213d);
+const MUTED: Color = Color::new(0xff52627c);
+const EDGE: Color = Color::new(0xffd3deef);
+const LIGHT: Color = Color::new(0xffe9efff);
+const ACCENT: Color = Color::new(0xff284ede);
+const PAGE: usize = 16;
+thread_local! {
+ static INBOX:RefCell<Vec<Value>>=const{RefCell::new(Vec::new())};
+ static OUTBOX:RefCell<Vec<Value>>=const{RefCell::new(Vec::new())};
+}
+pub fn receive(v: Value) {
+    INBOX.with_borrow_mut(|q| q.push(v))
+}
+pub fn commands() -> Value {
+    Value::Array(OUTBOX.with_borrow_mut(std::mem::take))
+}
+#[cfg(target_os = "emscripten")]
+fn send(v: Value) {
+    OUTBOX.with_borrow_mut(|q| q.push(v));
+    unsafe extern "C" {
+        fn emscripten_run_script(code: *const std::ffi::c_char);
+    }
+    // Defer JS until DrawnUI has returned, never reenter a borrowed state.
+    unsafe { emscripten_run_script(c"queueMicrotask(window.sitecheckDispatch)".as_ptr()) }
+}
+#[cfg(not(target_os = "emscripten"))]
+fn send(_: Value) {
+    receive(json!([
+        "error",
+        "This action needs a platform service. Use web build."
+    ]))
+}
+
+#[derive(Default)]
+pub struct State {
+    root: Handle<SkiaLayout>,
+    list: Handle<SkiaLayout>,
+    slots: HashMap<String, (usize, Handle<SkiaLayout>)>,
+    bulk: Handle<SkiaButton>,
+    shown: Vec<usize>,
+    hero: Handle<SkiaLayout>,
+    menu: Option<PopupId>,
+    narrow: bool,
+    tiny: bool,
+    short: bool,
+    tall: bool,
+    wide: bool,
+    importing: bool,
+    settings: bool,
+    url: String,
+    paste: String,
+    limit: String,
+    depth: String,
+    delay: usize,
+    query: bool,
+    modified: bool,
+    screen: String,
+    overlay: String,
+    message: String,
+    progress: String,
+    note: String,
+    checks: String,
+    data: Map,
+    cards: HashMap<String, Value>,
+    main: String,
+    filter: String,
+    offset: usize,
+    plain: bool,
+    txt: bool,
+    scanning: bool,
+    history: Vec<Value>,
+    detail: String,
+}
+fn ink(s: impl Into<String>) -> Build<SkiaLabel> {
+    SkiaLabel::new(s)
+        .font_size(15)
+        .text_color(NAVY)
+        .line_break_mode(LineBreakMode::WordWrap)
+        .accessibility_role(Aria::TEXT)
+        .accessibility_text_selectable(true)
+        .use_cache(CacheType::Operations)
+        .on_context_menu(|me, a: &mut State, cx, menu| {
+            let mut text = cx.selected_text();
+            if text.is_empty() {
+                text = me.selected_text()
+            }
+            if text.is_empty() {
+                return false;
+            }
+            if let Some(id) = a.menu.take() {
+                cx.close_popup_window(id)
+            }
+            let mut copy = Handle::default();
+            let button = SkiaButton::new("Copy")
+                .height_request(44)
+                .width_request(120)
+                .background_color(PAPER)
+                .text_color(ACCENT)
+                .accessibility_role(Aria::MENU_ITEM)
+                .assign(&mut copy)
+                .on_tapped(move |_, a: &mut State, cx| {
+                    cx.set_clipboard(text.clone());
+                    if let Some(id) = a.menu.take() {
+                        cx.close_popup_window(id)
+                    }
+                });
+            a.menu =
+                Some(cx.open_popup_window(button, menu.location, PopupWindowOptions::default()));
+            cx.postpone_before_draw(move |_: &mut State, cx| cx.focus(Some(copy)));
+            true
+        })
+}
+fn strong(s: impl Into<String>) -> Build<SkiaLabel> {
+    ink(s).font_family("Bold")
+}
+fn heading(s: impl Into<String>) -> Build<SkiaLabel> {
+    strong(s).font_size(22).accessibility_role(Aria::HEADING)
+}
+fn centered(s: Build<SkiaLabel>) -> Build<SkiaLabel> {
+    s.fill_x().horizontal_text_alignment(TextAlignment::Center)
+}
+fn live() -> Build<SkiaLabel> {
+    ink("")
+        .fill_x()
+        .text_color(MUTED)
+        .accessibility_live(Aria::LIVE_POLITE)
+}
+fn stack() -> Build<SkiaLayout> {
+    SkiaStack::new().fill_x().spacing(12)
+}
+fn button(s: impl Into<String>, f: impl FnMut(&mut State, &mut Cx) + 'static) -> Build<SkiaButton> {
+    let mut run = f;
+    SkiaButton::new(s)
+        .font_size(14)
+        .font_family("Bold")
+        .height_request(44)
+        .corner_radius(10)
+        .padding((12, 6))
+        .background_color(LIGHT)
+        .text_color(ACCENT)
+        .accessibility_role(Aria::BUTTON)
+        .on_hovered(|me, _: &mut State, _, on| {
+            me.set_background_color(if on { Color::new(0xffdbe5ff) } else { LIGHT })
+        })
+        .on_tapped(move |_, a: &mut State, cx| run(a, cx))
+}
+fn main_button(s: &str, mut run: impl FnMut(&mut State, &mut Cx) + 'static) -> Build<SkiaButton> {
+    SkiaButton::new(s)
+        .font_size(16)
+        .font_family("Bold")
+        .padding((16, 8))
+        .height_request(52)
+        .corner_radius(11)
+        .text_color(PAPER)
+        .background_color(ACCENT)
+        .accessibility_role(Aria::BUTTON)
+        .on_hovered(|me, _: &mut State, _, on| {
+            me.set_background_color(if on { Color::new(0xff193cb5) } else { ACCENT })
+        })
+        .on_tapped(move |_, a: &mut State, cx| run(a, cx))
+}
+fn field(label: &str, hint: &str, text: &str) -> Build<SkiaEditor> {
+    SkiaEditor::new()
+        .fill_x()
+        .height_request(52)
+        .corner_radius(10)
+        .stroke_color(EDGE)
+        .stroke_width(1)
+        .padding((12, 14))
+        .vertical_text_alignment(TextAlignment::Center)
+        .font_size(16)
+        .background_color(PAPER)
+        .text_color(NAVY)
+        .placeholder_color(MUTED)
+        .placeholder_text(hint)
+        .text(text)
+        .accessibility_label(label)
+        .on_focus_changed(|me, _: &mut State, _, on| {
+            me.set_stroke_color(if on { ACCENT } else { EDGE })
+        })
+}
+fn checked(
+    label: &str,
+    on: bool,
+    mut run: impl FnMut(&mut State, &mut Cx, bool) + 'static,
+) -> Build<SkiaLayout> {
+    let cb = SkiaCheckbox::new()
+        .default_value(on)
+        .width_request(26)
+        .height_request(26)
+        .vertical_options(LayoutOptions::Center)
+        .control_style(PrebuiltControlStyle::Material)
+        .accessibility_role(Aria::CHECKBOX)
+        .accessibility_label(label)
+        .accessibility_is_pressed(Some(on))
+        .on_toggled(move |me, a: &mut State, cx, on| {
+            me.set_accessibility_is_pressed(Some(on));
+            run(a, cx, on)
+        });
+    SkiaGrid::new()
+        .fill_x()
+        .column_definitions("40,*")
+        .minimum_height_request(40)
+        .children((
+            cb,
+            ink(label)
+                .font_size(14)
+                .column(1)
+                .vertical_options(LayoutOptions::Center)
+                .fill_x()
+                .accessibility_role(Aria::PRESENTATION),
+        ))
+}
+fn panel(content: Build<SkiaLayout>, pad: i32) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .fill_x()
+        .background_color(PAPER)
+        .stroke_color(EDGE)
+        .stroke_width(1)
+        .corner_radius(18)
+        .padding(pad)
+        .children(content)
+}
+fn pair(x: Build<SkiaButton>, y: Build<SkiaButton>) -> Build<SkiaLayout> {
+    SkiaGrid::new()
+        .fill_x()
+        .column_definitions("*,*")
+        .column_spacing(8)
+        .children((x.fill_x(), y.column(1).fill_x()))
+}
+fn nav(a: &State) -> Build<SkiaLayout> {
+    let size = if a.narrow { 34 } else { 40 };
+    let logo = SkiaSvg::from_string(include_str!("../web/mark.svg"))
+        .width_request(size)
+        .height_request(size)
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::PRESENTATION);
+    let brand = SkiaRow::new()
+        .spacing(7)
+        .vertical_options(LayoutOptions::Center)
+        .use_cache(CacheType::Operations)
+        .children((
+            logo,
+            strong(if a.narrow {
+                "DrawnUI\nSiteCheck"
+            } else {
+                "DrawnUI SiteCheck"
+            })
+            .accessibility_label("DrawnUI SiteCheck")
+            .font_size(if a.narrow { 16 } else { 23 })
+            .vertical_options(LayoutOptions::Center),
+        ));
+    let mut children: Vec<Detached> = vec![brand.into()];
+    if !a.overlay.is_empty() {
+        children.push(button("Back", back).width_request(72).column(2).into());
+    } else {
+        if a.screen != "progress" && !a.scanning {
+            children.push(
+                button("History", |_, _| send(json!(["history"])))
+                    .width_request(if a.tiny { 84 } else { 100 })
+                    .column(1)
+                    .into(),
+            )
+        }
+        children.push(
+            button(if a.narrow { "Help" } else { "How it works" }, |a, cx| {
+                a.open("help", cx)
+            })
+            .width_request(if a.narrow { 72 } else { 138 })
+            .column(2)
+            .into(),
+        );
+    }
+    SkiaGrid::new()
+        .column_definitions(if a.tiny { "*,86,74" } else { "*,Auto,Auto" })
+        .fill_x()
+        .column_spacing(6)
+        .children(children)
+}
+fn tab(
+    name: &str,
+    selected: bool,
+    run: impl FnMut(&mut State, &mut Cx) + 'static,
+) -> Build<SkiaButton> {
+    let bg = if selected { NAVY } else { LIGHT };
+    button(name, run)
+        .background_color(bg)
+        .text_color(if selected { PAPER } else { NAVY })
+        .accessibility_is_pressed(Some(selected))
+        .on_hovered(move |me, _: &mut State, _, over| {
+            me.set_background_color(if over {
+                if selected {
+                    ACCENT
+                } else {
+                    Color::new(0xffd9e4ff)
+                }
+            } else {
+                bg
+            })
+        })
+}
+fn start(a: &State) -> Build<SkiaLayout> {
+    let compact = a.narrow || a.short;
+    let mut form: Vec<Detached> = vec![
+        pair(
+            tab("Crawl website", !a.importing, |a, cx| {
+                a.importing = false;
+                a.message.clear();
+                a.refresh(cx)
+            }),
+            tab("Import URLs", a.importing, |a, cx| {
+                a.importing = true;
+                a.message.clear();
+                a.refresh(cx)
+            }),
+        )
+        .into(),
+    ];
+    let go = main_button("Generate sitemap", generate);
+    if a.importing {
+        form.push(
+            field(
+                "URLs or sitemap XML",
+                "Paste URLs, one per line, or sitemap XML",
+                &a.paste,
+            )
+            .max_lines(-1)
+            .padding((12, 9))
+            .vertical_text_alignment(TextAlignment::Start)
+            .height_request(138)
+            .on_text_changed(|_, a: &mut State, _, s| a.paste = s.into())
+            .into(),
+        );
+        form.push(
+            button("Choose XML or TXT file", |_, _| send(json!(["file"])))
+                .fill_x()
+                .into(),
+        );
+        form.push(go.fill_x().into());
+    } else {
+        let url = field("Website URL", "https://example.com", &a.url)
+            .on_text_changed(|_, a: &mut State, _, s| a.url = s.into())
+            .on_text_submitted(|_, a: &mut State, cx, _| generate(a, cx));
+        if a.narrow {
+            form.push(url.into());
+            form.push(go.fill_x().into())
+        } else {
+            form.push(
+                SkiaGrid::new()
+                    .column_definitions("*,205")
+                    .column_spacing(12)
+                    .fill_x()
+                    .children((url, go.column(1).fill_x()))
+                    .into(),
+            )
+        }
+    }
+    if !a.message.is_empty() {
+        form.push(
+            ink(&a.message)
+                .text_color(Color::new(0xffa53629))
+                .fill_x()
+                .accessibility_live(Aria::LIVE_POLITE)
+                .into(),
+        )
+    }
+    let demo = button("Try demo", demo);
+    if a.importing {
+        form.push(demo.into())
+    } else {
+        form.push(
+            pair(
+                button(
+                    if a.settings {
+                        "Hide settings"
+                    } else {
+                        "Crawl settings"
+                    },
+                    |a, cx| {
+                        a.settings = !a.settings;
+                        a.refresh(cx)
+                    },
+                )
+                .accessibility_is_pressed(Some(a.settings)),
+                demo,
+            )
+            .into(),
+        );
+        if a.settings {
+            let limit = stack().spacing(4).children((
+                ink("Page limit"),
+                field("Page limit", "1–10000", &a.limit)
+                    .on_text_changed(|_, a: &mut State, _, s| a.limit = s.into()),
+            ));
+            let depth = stack().spacing(4).children((
+                ink("Link depth"),
+                field("Link depth", "0–50", &a.depth)
+                    .on_text_changed(|_, a: &mut State, _, s| a.depth = s.into()),
+            ));
+            form.push(
+                SkiaGrid::new()
+                    .column_definitions("*,*")
+                    .fill_x()
+                    .column_spacing(10)
+                    .children((limit, depth.column(1)))
+                    .into(),
+            );
+            form.push(
+                button(format!("Request delay: {} s", a.delay), |a, cx| {
+                    a.delay = match a.delay {
+                        1 => 2,
+                        2 => 5,
+                        5 => 10,
+                        _ => 1,
+                    };
+                    a.refresh(cx)
+                })
+                .fill_x()
+                .accessibility_hint("Cycle through 1, 2, 5 and 10 seconds")
+                .into(),
+            );
+            form.push(checked("Keep query strings", a.query, |a, _, on| a.query = on).into());
+            form.push(
+                checked("Include last modified dates", a.modified, |a, _, on| {
+                    a.modified = on
+                })
+                .into(),
+            );
+        }
+    }
+    let mut items: Vec<Detached> = vec![];
+    if !a.short && !a.importing && !a.settings {
+        items.push(
+            Build::new(SitemapArt::new())
+                .width_request(if a.tiny {
+                    270
+                } else if a.narrow {
+                    300
+                } else {
+                    440
+                })
+                .height_request(if a.narrow { 126 } else { 174 })
+                .horizontal_options(LayoutOptions::Center)
+                .use_cache(CacheType::Image)
+                .on_hovered(|me, _: &mut State, _, over| {
+                    let scale = if over { 1.035 } else { 1. };
+                    me.set_scale_x(scale);
+                    me.set_scale_y(scale)
+                })
+                .accessibility_role(Aria::PRESENTATION)
+                .into(),
+        );
+    }
+    items.push(
+        centered(heading("XML Sitemap Generator").font_size(if a.tiny {
+            22
+        } else if compact {
+            27
+        } else {
+            43
+        }))
+        .into(),
+    );
+    if !a.short && !a.settings {
+        items.push(
+            centered(
+                ink("Discover pages on your website and download your sitemap for free.")
+                    .text_color(MUTED)
+                    .font_size(if compact { 15 } else { 17 }),
+            )
+            .into(),
+        )
+    }
+    items.push(
+        panel(
+            stack().spacing(14).children(form),
+            if a.narrow { 14 } else { 24 },
+        )
+        .into(),
+    );
+    items.push(
+        centered(
+            ink(if cfg!(target_os = "emscripten") {
+                "Runs in your browser  ·  No sign-up  ·  Free forever"
+            } else {
+                "Local preview  ·  Platform services available in web build"
+            })
+            .font_size(13)
+            .text_color(MUTED),
+        )
+        .into(),
+    );
+    stack()
+        .spacing(if compact { 13 } else { 21 })
+        .children(items)
+}
+fn generate(a: &mut State, cx: &mut Cx) {
+    if a.importing {
+        send(json!(["import", a.paste]));
+        return;
+    }
+    let max = a.limit.parse::<usize>().unwrap_or(0);
+    let depth = a.depth.parse::<usize>().unwrap_or(51);
+    if a.url.trim().is_empty() || !(1..=10000).contains(&max) || depth > 50 {
+        a.message = "Enter website URL, page limit 1–10000 and depth 0–50.".into();
+        a.refresh(cx);
+        return;
+    }
+    a.message.clear();
+    a.main = a.url.clone();
+    a.cards.clear();
+    a.progress = "Checking robots.txt…".into();
+    a.screen = "progress".into();
+    a.refresh(cx);
+    send(json!([
+        "crawl",
+        a.url,
+        max,
+        depth,
+        a.delay * 1000,
+        a.query,
+        a.modified
+    ]))
+}
+fn back(a: &mut State, cx: &mut Cx) {
+    a.overlay.clear();
+    a.refresh(cx)
+}
+
+impl State {
+    fn open(&mut self, name: &str, cx: &mut Cx) {
+        self.overlay = name.into();
+        self.refresh(cx)
+    }
+    fn refresh(&mut self, cx: &mut Cx) {
+        let root = self.root;
+        cx.clear_children(root);
+        cx.add_child(root, page(self));
+    }
+}
+fn page(a: &mut State) -> Build<SkiaScroll> {
+    let head = nav(a);
+    let content = if !a.overlay.is_empty() {
+        overlay(a)
+    } else if a.screen == "result" {
+        results(a)
+    } else if a.screen == "progress" {
+        progress(a)
+    } else {
+        start(a)
+    };
+    let gutter = if a.narrow { 12 } else { 26 };
+    let body = stack()
+        .width_request(if a.wide && a.screen == "result" {
+            1080
+        } else {
+            836
+        })
+        .horizontal_options(LayoutOptions::Center)
+        .padding((gutter, if a.short { 6 } else { 16 }, gutter, 32))
+        .spacing(if a.short {
+            10
+        } else if a.tall
+            && a.screen.is_empty()
+            && a.overlay.is_empty()
+            && !a.importing
+            && !a.settings
+        {
+            54
+        } else {
+            22
+        })
+        .children((head, content));
+    SkiaScroll::new().fill().content(body)
+}
+#[cfg(target_os = "emscripten")]
+thread_local! { static CPU_PRESENTATION:std::cell::Cell<bool>=const{std::cell::Cell::new(false)}; }
+
+#[cfg(target_os = "emscripten")]
+#[unsafe(no_mangle)]
+pub extern "C" fn sitecheck_cpu_presentation() {
+    CPU_PRESENTATION.set(true);
+}
+
+fn rendering() -> drawnui::RenderingModeType {
+    #[cfg(target_os = "emscripten")]
+    if CPU_PRESENTATION.get() {
+        return drawnui::RenderingModeType::Default;
+    }
+    drawnui::RenderingModeType::Accelerated
+}
+
+pub fn ui() -> Ui<State> {
+    let initial = State {
+        limit: "500".into(),
+        depth: "10".into(),
+        modified: true,
+        delay: 2,
+        ..Default::default()
+    };
+    let mut ui = Ui::new(initial, |a| {
+        SkiaLayer::new()
+            .fill()
+            .assign(&mut a.root)
+            .children(page(a))
+    })
+    .font_bytes("Default", include_bytes!("../assets/OpenSans-Regular.ttf"))
+    .font_bytes("Bold", include_bytes!("../assets/OpenSans-Semibold.ttf"))
+    .background(BG)
+    .rendering_mode(rendering())
+    .gestures(GesturesMode::Lock)
+    .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
+    .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
+    .on_canvas_resized(|a, size, cx| {
+        let modes = (
+            size.width < 620.,
+            size.width < 370.,
+            size.height < 560.,
+            size.height >= 780.,
+            size.width >= 980.,
+        );
+        if modes != (a.narrow, a.tiny, a.short, a.tall, a.wide) {
+            (a.narrow, a.tiny, a.short, a.tall, a.wide) = modes;
+            a.refresh(cx)
+        }
+    })
+    .on_key_down(|a, e, cx| {
+        if e.key == "Escape" && !a.overlay.is_empty() {
+            back(a, cx);
+            true
+        } else {
+            false
+        }
+    })
+    .on_after_frame(|ui, _| {
+        let events = INBOX.with_borrow_mut(std::mem::take);
+        if events.is_empty() {
+            return;
+        }
+        for event in events {
+            ui.state.event(event, &mut ui.tree.cx());
+        }
+        ui.state_changed()
+    });
+    ui.set_accessibility_enabled(true);
+    ui
+}
+
+fn demo(a: &mut State, cx: &mut Cx) {
+    let paths = [
+        "",
+        "about",
+        "products",
+        "products/chairs",
+        "products/tables",
+        "journal",
+        "journal/studio-tour",
+        "contact",
+    ];
+    let names = [
+        "Objects for everyday living",
+        "Our story",
+        "Furniture collection",
+        "Chairs",
+        "Tables",
+        "Studio journal",
+        "Inside our workshop",
+        "Visit our showroom",
+    ];
+    let descriptions = [
+        "Furniture and objects made from natural materials.",
+        "Meet designers behind Studio.",
+        "Explore handcrafted furniture for every room.",
+        "Seating in oak, ash and walnut.",
+        "Dining tables and desks made to order.",
+        "Notes on materials, craft and design.",
+        "See how each piece takes shape.",
+        "Opening hours and directions.",
+    ];
+    let mut rows = vec![];
+    let mut cards = vec![];
+    for i in 0..paths.len() {
+        let url = format!("https://studio.example/{}", paths[i]);
+        rows.push(json!([url, ""]));
+        cards.push(json!([url,{"title":names[i],"description":descriptions[i],"site":"Studio","source":if i==2{"X / Twitter"}else{"Open Graph"},"demo":i%3+1}]));
+    }
+    a.event(json!(["results",{"pages":rows,"cards":cards,"mainURL":"https://studio.example/","issues":["Sample data · No website requests sent"]}]),cx)
+}
+fn social(a: &State, url: &str, large: bool, detail: bool) -> Build<SkiaLayout> {
+    let mut parts: Vec<Detached> = vec![];
+    let card = a.cards.get(url).unwrap_or(&Value::Null);
+    let image = card["image"]
+        .as_str()
+        .filter(|s| s.starts_with("https://") || s.starts_with("http://"));
+    let sample = card["demo"].as_u64().unwrap_or(0);
+    let height = if large {
+        if a.narrow { 140 } else { 180 }
+    } else {
+        94
+    };
+    let mut visuals: Vec<Detached> = vec![];
+    if sample > 0 {
+        let colors = ["#ad6041", "#31716d", "#465485"];
+        let color = colors[(sample as usize - 1) % 3];
+        let bg=SkiaSvg::from_string(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="{color}"/><path fill="#fff" opacity=".26" d="M0 0h190L0 155z"/><circle cx="244" cy="54" r="29" fill="#ffd895"/><path opacity=".24" d="M320 64v116H172z"/></svg>"##)).fill().accessibility_role(Aria::PRESENTATION);
+        visuals.push(
+            SkiaLayer::new()
+                .height_request(height)
+                .fill_x()
+                .background_color(Color::new(
+                    [0xffad6041, 0xff31716d, 0xff465485][(sample as usize - 1) % 3],
+                ))
+                .use_cache(CacheType::Operations)
+                .children((
+                    bg,
+                    strong("Studio.")
+                        .font_size(if large { 30 } else { 20 })
+                        .text_color(PAPER)
+                        .center(),
+                ))
+                .into(),
+        )
+    } else if let Some(src) = image {
+        visuals.push(
+            SkiaImage::new(src.to_string())
+                .fill_x()
+                .height_request(height)
+                .aspect(if detail {
+                    TransformAspect::AspectFit
+                } else {
+                    TransformAspect::AspectFill
+                })
+                .background_color(LIGHT)
+                .accessibility_label(
+                    card["alt"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or("Social image"),
+                )
+                .into(),
+        )
+    }
+    let source = card["source"].as_str().unwrap_or("");
+    let site = card["site"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| url.split('/').nth(2).unwrap_or(url));
+    if !source.is_empty() {
+        parts.push(
+            ink(format!("{site}  ·  {source}"))
+                .font_size(13)
+                .text_color(ACCENT)
+                .fill_x()
+                .into(),
+        )
+    }
+    if let Some(error) = card["error"].as_str() {
+        parts.push(ink(error).fill_x().into())
+    } else if card.is_null() {
+        parts.push(ink("Checking social metadata…").into())
+    } else {
+        let lines = if detail { -1 } else { 2 };
+        parts.push(
+            strong(
+                card["title"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Missing title"),
+            )
+            .font_size(if large { 21 } else { 16 })
+            .max_lines(lines)
+            .fill_x()
+            .into(),
+        );
+        parts.push(
+            ink(card["description"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Missing description"))
+            .text_color(MUTED)
+            .font_size(14)
+            .max_lines(lines)
+            .fill_x()
+            .into(),
+        );
+        if image.is_none() && sample == 0 {
+            parts.push(
+                ink("No social image")
+                    .font_size(13)
+                    .text_color(MUTED)
+                    .into(),
+            )
+        }
+    }
+    if large {
+        parts.push(
+            ink(url)
+                .text_color(ACCENT)
+                .font_size(14)
+                .line_break_mode(LineBreakMode::CharacterWrap)
+                .fill_x()
+                .into(),
+        )
+    }
+    if detail {
+        if let Some(src) = image {
+            parts.push(
+                ink(src)
+                    .fill_x()
+                    .line_break_mode(LineBreakMode::CharacterWrap)
+                    .into(),
+            )
+        }
+    }
+    let text = stack().spacing(5).children(parts);
+    if visuals.is_empty() {
+        return text;
+    }
+    let visual = stack().children(visuals);
+    if a.narrow || detail {
+        stack().children((visual, text))
+    } else {
+        SkiaGrid::new()
+            .fill_x()
+            .column_definitions(if large { "2*,3*" } else { "138,*" })
+            .column_spacing(16)
+            .children((
+                visual,
+                text.column(1).vertical_options(LayoutOptions::Center),
+            ))
+    }
+}
+fn hero(a: &mut State) -> Build<SkiaLayout> {
+    let mut view = stack().assign(&mut a.hero);
+    if !a.main.is_empty() {
+        view = view.children(panel(social(a, &a.main, true, false), 12))
+    }
+    view
+}
+fn progress(a: &mut State) -> Build<SkiaLayout> {
+    stack().children((
+        hero(a),
+        heading("Crawling website"),
+        live().observe(|me, a: &State| me.set_text(a.progress.clone())),
+        button("Stop crawl", |_, _| send(json!(["stop"]))).fill_x(),
+    ))
+}
+fn visible(a: &State) -> Vec<usize> {
+    let q = a.filter.to_lowercase();
+    a.data
+        .pages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (url, _))| (q.is_empty() || url.to_lowercase().contains(&q)).then_some(i))
+        .collect()
+}
+fn update_list(a: &mut State, cx: &mut Cx) {
+    let id = a.list;
+    cx.clear_children(id);
+    cx.add_child(id, rows(a));
+}
+fn card_body(a: &State, i: usize) -> Build<SkiaLayout> {
+    let url = &a.data.pages[i].0;
+    let mut controls: Vec<Detached> = vec![];
+    {
+        controls.push(social(a, url, false, false).into());
+        controls.push(
+            button("Inspect preview", move |a, cx| {
+                a.detail = a.data.pages[i].0.clone();
+                a.open("detail", cx)
+            })
+            .accessibility_label(format!("Inspect preview for {url}"))
+            .into(),
+        )
+    }
+
+    stack().spacing(7).children(controls)
+}
+fn rows(a: &mut State) -> Build<SkiaLayout> {
+    let matches = visible(a);
+    a.shown = matches.clone();
+    a.slots.clear();
+    let mut entries: Vec<Detached> = vec![];
+    if matches.is_empty() {
+        entries.push(ink("No matching URLs").into())
+    } else {
+        let all = matches.iter().all(|i| a.data.selected.contains(i));
+        let toggle = if all {
+            "Deselect shown"
+        } else {
+            "Select shown"
+        };
+        entries.push(
+            button(toggle, |a, cx| {
+                let all = a.shown.iter().all(|i| a.data.selected.contains(i));
+                for &i in &a.shown {
+                    if all {
+                        a.data.selected.remove(&i);
+                    } else {
+                        a.data.selected.insert(i);
+                    }
+                }
+                update_list(a, cx)
+            })
+            .assign(&mut a.bulk)
+            .fill_x()
+            .into(),
+        );
+    }
+    for &i in matches.iter().skip(a.offset).take(PAGE) {
+        let url = &a.data.pages[i].0;
+        let mut controls: Vec<Detached> = vec![
+            checked(url, a.data.selected.contains(&i), move |a, cx, on| {
+                if on {
+                    a.data.selected.insert(i);
+                } else {
+                    a.data.selected.remove(&i);
+                }
+                if let Some(mut btn) = cx.get_mut(a.bulk) {
+                    btn.set_text(if a.shown.iter().all(|k| a.data.selected.contains(k)) {
+                        "Deselect shown"
+                    } else {
+                        "Select shown"
+                    });
+                }
+            })
+            .into(),
+        ];
+
+        if !a.plain {
+            let mut slot = stack();
+            if a.cards.contains_key(url) {
+                slot = slot.children(card_body(a, i));
+            }
+            let mut handle = Handle::default();
+            slot = slot.assign(&mut handle);
+            a.slots.insert(url.clone(), (i, handle));
+            controls.push(slot.into());
+        }
+        entries.push(
+            panel(stack().spacing(7).children(controls), 12)
+                .use_cache(CacheType::Operations)
+                .into(),
+        );
+    }
+    if matches.len() > PAGE {
+        entries.push(
+            centered(ink(format!(
+                "{}–{} of {}",
+                a.offset + 1,
+                (a.offset + PAGE).min(matches.len()),
+                matches.len()
+            )))
+            .into(),
+        );
+        entries.push(
+            pair(
+                button("Previous", |a, cx| {
+                    a.offset = a.offset.saturating_sub(PAGE);
+                    a.refresh(cx)
+                })
+                .responds_to_gestures(a.offset > 0),
+                button("Next", |a, cx| {
+                    a.offset += PAGE;
+                    a.refresh(cx)
+                })
+                .responds_to_gestures(a.offset + PAGE < matches.len()),
+            )
+            .into(),
+        )
+    }
+    stack().children(entries)
+}
+fn results(a: &mut State) -> Build<SkiaLayout> {
+    let mut controls: Vec<Detached> = vec![];
+    let title = heading("")
+        .fill_x()
+        .accessibility_live(Aria::LIVE_POLITE)
+        .observe(|me, a: &State| {
+            me.set_text(format!(
+                "{} of {} URLs selected",
+                a.data.selected.len(),
+                a.data.pages.len()
+            ))
+        });
+    controls.push(title.into());
+    if !a.note.is_empty() {
+        controls.push(ink(&a.note).fill_x().font_size(14).text_color(MUTED).into())
+    }
+    controls.push(
+        pair(
+            button("Start over", |a, cx| {
+                a.data = Map::default();
+                a.screen.clear();
+                a.cards.clear();
+                a.message.clear();
+                a.main.clear();
+                a.refresh(cx)
+            })
+            .responds_to_gestures(!a.scanning),
+            button(
+                if a.txt { "Format: TXT" } else { "Format: XML" },
+                |a, cx| {
+                    a.txt = !a.txt;
+                    a.refresh(cx)
+                },
+            )
+            .accessibility_hint("Switch XML and plain text"),
+        )
+        .into(),
+    );
+    let preview = button("Preview", |a, cx| a.open("preview", cx))
+        .observe(|me, a: &State| me.set_responds_to_gestures(!a.data.selected.is_empty()));
+    let download = main_button(
+        if !cfg!(target_os = "emscripten") {
+            "Copy export"
+        } else if a.txt {
+            "Download TXT"
+        } else {
+            "Download XML"
+        },
+        |a, cx| {
+            let text = a.data.export(!a.txt);
+            if cfg!(target_os = "emscripten") {
+                send(json!(["download", text, if a.txt { "txt" } else { "xml" }]))
+            } else {
+                cx.set_clipboard(text);
+                a.checks = "Copied to clipboard".into()
+            }
+        },
+    )
+    .observe(|me, a: &State| me.set_responds_to_gestures(!a.data.selected.is_empty()));
+    if a.tiny {
+        controls.push(preview.fill_x().into());
+        controls.push(download.fill_x().into())
+    } else {
+        controls.push(
+            SkiaGrid::new()
+                .fill_x()
+                .column_definitions("110,*")
+                .column_spacing(8)
+                .children((
+                    preview.fill_x().vertical_options(LayoutOptions::Center),
+                    download.fill_x().column(1),
+                ))
+                .into(),
+        )
+    }
+    controls.push(
+        checked("Social previews", !a.plain, |a, cx, on| {
+            a.plain = !on;
+            update_list(a, cx)
+        })
+        .into(),
+    );
+    if a.scanning
+        || a.data
+            .pages
+            .iter()
+            .any(|(u, _)| a.cards.get(u).is_none_or(|c| c["error"].is_string()))
+    {
+        controls.push(
+            button(
+                if a.scanning {
+                    "Stop checks"
+                } else {
+                    "Check social previews"
+                },
+                |a, cx| {
+                    if a.scanning {
+                        send(json!(["stop"]));
+                        return;
+                    }
+                    let urls: Vec<_> = a
+                        .data
+                        .pages
+                        .iter()
+                        .filter(|(u, _)| a.cards.get(u).is_none_or(|c| c["error"].is_string()))
+                        .map(|(u, _)| u)
+                        .collect();
+                    send(json!(["inspect", urls, a.delay * 1000]));
+                    a.scanning = true;
+                    a.plain = false;
+                    a.checks = "Checking robots.txt…".into();
+                    a.refresh(cx)
+                },
+            )
+            .fill_x()
+            .into(),
+        )
+    }
+    controls.push(
+        live()
+            .observe(|me, a: &State| {
+                me.set_text(a.checks.clone());
+                me.set_is_visible(!a.checks.is_empty())
+            })
+            .into(),
+    );
+    let tools = panel(stack().spacing(9).children(controls), 14);
+    let listing = rows(a);
+    let list = stack().assign(&mut a.list).children(listing);
+    let filter = field("Filter URLs", "Filter URLs", &a.filter).on_text_changed(
+        |_, a: &mut State, cx, s| {
+            a.filter = s.into();
+            a.offset = 0;
+            update_list(a, cx)
+        },
+    );
+    let column = stack().children((filter, list));
+    let content = if a.wide {
+        SkiaGrid::new()
+            .fill_x()
+            .column_definitions("350,*")
+            .column_spacing(18)
+            .children((tools, column.column(1)))
+    } else {
+        stack().children((tools, column))
+    };
+    stack().children((hero(a), content))
+}
+fn overlay(a: &State) -> Build<SkiaLayout> {
+    let mut pieces: Vec<Detached> = vec![];
+    match a.overlay.as_str() {
+        "help" => {
+            pieces.push(heading("How it works").into());
+            for line in [
+                "Enter website URL. Only scan sites you own or have permission to inspect.",
+                "DrawnUI SiteCheck checks robots.txt and follows same-origin HTML links. Redirects and JavaScript-generated links are skipped. Cross-origin requests require CORS permission.",
+                "If access is blocked, import sitemap XML or paste URLs. Imported lists stay offline until you request social checks.",
+                "Preview cards use Open Graph, X / Twitter and HTML fallback fields. External image hosts may receive requests, including on history restore.",
+                "Review selected URLs and download XML or plain text. Publish sitemap.xml at site root. Recent results stay on this device until cleared or evicted.",
+            ] {
+                pieces.push(ink(line).fill_x().into())
+            }
+        }
+        "preview" => {
+            pieces.push(heading(if a.txt { "sitemap.txt" } else { "sitemap.xml" }).into());
+            pieces.push(
+                button("Copy full export", |a, cx| {
+                    cx.set_clipboard(a.data.export(!a.txt))
+                })
+                .into(),
+            );
+            let mut text = a.data.export(!a.txt);
+            if text.len() > 32000 {
+                pieces.push(
+                    ink("Showing first 32 KB. Copy and download include full export.")
+                        .fill_x()
+                        .into(),
+                );
+                text.truncate(text.floor_char_boundary(32000))
+            }
+            pieces.push(
+                ink(text)
+                    .line_break_mode(LineBreakMode::CharacterWrap)
+                    .fill_x()
+                    .into(),
+            )
+        }
+        "detail" => {
+            pieces.push(heading("Social preview").into());
+            pieces.push(social(a, &a.detail, true, true).into())
+        }
+        _ => {
+            pieces.push(heading("Recent sitemaps").into());
+            if a.history.is_empty() {
+                pieces.push(ink("No saved sitemaps on this device yet.").fill_x().into())
+            } else {
+                for (i, r) in a.history.iter().enumerate() {
+                    pieces.push(strong(r[0].as_str().unwrap_or("")).fill_x().into());
+                    pieces.push(
+                        ink(format!("{} URLs · {}", r[1], r[2].as_str().unwrap_or("")))
+                            .fill_x()
+                            .into(),
+                    );
+                    pieces.push(
+                        button("Open sitemap", move |_, _| send(json!(["restore", i]))).into(),
+                    );
+                }
+                pieces.push(button("Clear history", |_, _| send(json!(["clear"]))).into())
+            }
+        }
+    }
+    stack().children(panel(stack().children(pieces), 18))
+}
+impl State {
+    fn event(&mut self, v: Value, cx: &mut Cx) {
+        let arg = || v[1].as_str().unwrap_or("").to_string();
+        match v[0].as_str().unwrap_or("") {
+            "progress" => {
+                self.progress = format!("{}\n{}", arg(), v[2].as_str().unwrap_or(""));
+                return;
+            }
+            "main" | "card" => {
+                let url = arg();
+                if v[0] == "main" || self.main.is_empty() {
+                    self.main = url.clone()
+                }
+                if !v[2].is_null() {
+                    self.cards.insert(url.clone(), v[2].clone());
+                }
+                if v[0] == "card" {
+                    self.checks = v[3].as_str().unwrap_or("").into()
+                }
+                if !self.overlay.is_empty() {
+                    return;
+                }
+                if self.main == url {
+                    cx.clear_children(self.hero);
+                    cx.add_child(self.hero, panel(social(self, &url, true, false), 12));
+                }
+                if v[0] == "card" {
+                    // Preserve other cards, scroll position, filter focus and selection.
+                    if let Some(&(i, slot)) = self.slots.get(&url) {
+                        cx.clear_children(slot);
+                        cx.add_child(slot, card_body(self, i));
+                    }
+                }
+                return;
+            }
+            "results" => {
+                self.data = Map::default();
+                self.data.call(json!(["pages", v[1]["pages"]]));
+                self.cards.clear();
+                for pair in v[1]["cards"].as_array().into_iter().flatten() {
+                    if let Some(url) = pair[0].as_str() {
+                        self.cards.insert(url.into(), pair[1].clone());
+                    }
+                }
+                self.main = v[1]["mainURL"].as_str().unwrap_or("").into();
+                self.note = v[1]["issues"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                self.screen = "result".into();
+                self.overlay.clear();
+                self.offset = 0;
+                self.filter.clear();
+                self.plain = false;
+                self.checks.clear()
+            }
+            "checked" => {
+                self.scanning = false;
+                self.checks = arg()
+            }
+            "storage" => {
+                self.checks = arg();
+                return;
+            }
+            "history" => {
+                self.history = v[1].as_array().cloned().unwrap_or_default();
+                self.overlay = "history".into()
+            }
+            "file" => {
+                self.paste = arg();
+                self.message.clear()
+            }
+            "error" => {
+                self.message = arg();
+                self.screen.clear();
+                self.overlay.clear()
+            }
+            _ => return,
+        }
+        self.refresh(cx)
+    }
+}
+#[cfg(all(test, not(target_os = "emscripten")))]
+mod tests {
+    use super::*;
+    use drawnui::testing::Headless;
+    #[test]
+    fn adaptive_controls_and_accessibility() {
+        let mut h = Headless::new(ui(), 1280, 820, 1.);
+        h.frame();
+        h.ui.state.url = "https://example.com/".into();
+        for (w, height) in [(320, 640), (390, 844), (844, 390), (768, 1024), (1280, 820)] {
+            h.resize(w, height);
+            h.frame_after(1100.);
+            assert_eq!(h.ui.state.url, "https://example.com/");
+            let nodes = h.ui.accessibility_nodes();
+            for name in [
+                "Website URL",
+                "Generate sitemap",
+                "Crawl website",
+                "Import URLs",
+            ] {
+                let n = nodes.iter().find(|n| n.label == name).unwrap_or_else(|| {
+                    panic!(
+                        "Missing {name} at {w}: {:?}",
+                        nodes.iter().map(|n| &n.label).collect::<Vec<_>>()
+                    )
+                });
+                assert!(
+                    n.rect.left >= 0. && n.rect.right <= w as f32 + 1.,
+                    "{name}: {:?}",
+                    n.rect
+                );
+            }
+            let heading = nodes
+                .iter()
+                .find(|n| n.label == "XML Sitemap Generator")
+                .unwrap();
+            assert!(
+                h.ui.tree
+                    .base(heading.control)
+                    .unwrap()
+                    .p
+                    .accessibility_text_selectable
+            );
+        }
+        demo(&mut h.ui.state, &mut h.ui.tree.cx());
+        h.ui.state_changed();
+        h.frame_after(1100.);
+        assert_eq!(h.ui.state.data.selected.len(), 8);
+        assert!(
+            h.ui.accessibility_nodes()
+                .iter()
+                .any(|n| n.label == "8 of 8 URLs selected")
+        );
+    }
+}

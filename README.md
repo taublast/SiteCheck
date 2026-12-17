@@ -1,6 +1,6 @@
-# Maplet
+# DrawnUI SiteCheck
 
-Free browser sitemap generator. Open Maplet.html directly for offline import, demo and export. For direct crawling, copy dist contents to any static folder on your website. Serve .wasm as application/wasm. No accounts, proxy, database or application server required.
+Free browser sitemap generator. Open SiteCheck.html directly for offline import, demo and export. For direct crawling, copy dist contents to any static folder on your website. Serve .wasm as application/wasm. No accounts, proxy, database or application server required.
 
 ## Browser limits
 
@@ -14,14 +14,22 @@ Free browser sitemap generator. Open Maplet.html directly for offline import, de
 
 ## Build
 
-Requires recent Rust (tested with 1.100.1), Node 22 and Emscripten 6 on PATH. Install wasm32-unknown-emscripten with rustup. From project root in PowerShell with emsdk_env.ps1 loaded, run ./build.ps1. First build downloads crates and prebuilt Skia. package.cjs copies matching DrawnUI host script and assembles dist and standalone Maplet.html.
+Requires recent Rust (tested with 1.100.1), Node 22 and Emscripten 6 on PATH. Install wasm32-unknown-emscripten with rustup. From project root in PowerShell with emsdk_env.ps1 loaded, run ./build.ps1. First build downloads crates and prebuilt Skia. package.cjs copies matching DrawnUI host script and assembles dist and standalone SiteCheck.html.
 
-Rust implements DrawnUI illustration and interaction states, breadth-first queue, deduplication, selection and serialization. Browser shell handles accessible forms, networking, parsing, filtering, history and downloads.
+## Shared DrawnUI interface
+
+Rust owns all visible application controls and layouts in src/screens.rs. Web host supplies canvas, native file picker, accessibility bridge, HTTP, HTML/XML parsing, storage and downloads. WebKit uses CPU presentation for reliable resize. Other browsers and native hosts request accelerated rendering.
+
+Run cargo test for native headless layout checks. Cargo run opens desktop layout preview with sample data and clipboard export. Networking, import and history still require web host. Mobile platform projects and native service adapters are outside this build.
+
+Layout changes at 370, 620 and 980 logical pixels. Short windows omit artwork. Wide results place tools beside pages. Smaller windows stack tools above pages. SkiaScroll owns page scrolling. Text fields stay live. Labels and cards cache drawing operations, while fixed-size illustration uses image cache. Only 16 results mount at once. Social checks replace individual preview content by handle.
+
+Select page text by dragging, double-clicking or long pressing. Use standard copy shortcut or context menu. Buttons and checkboxes expose named actions. Focus, status and selected counts are available through DrawnUI accessibility tree.
 
 Run browser checks from project root with Node, Playwright and Chrome installed using node test.cjs. Tests start ephemeral loopback fixture and isolated browser profile.
 
 ## Social previews
 
-Starting URL appears above crawl progress. Cards use OG fields first, then Twitter Card fields and HTML title or description. Click cards to inspect full text. Preview images may load directly from external hosts, including when restoring local history. These are estimates from initial HTML. Social platforms may use different crops or cached tags.
+Starting URL appears above crawl progress. Cards use OG fields first, then Twitter Card fields and HTML title or description. Use Inspect preview for full text. Preview images may load directly from external hosts, including when restoring local history. These are estimates from initial HTML. Social platforms may use different crops or cached tags.
 
 Imported lists stay offline until Check social previews is selected. This checks every imported URL in order, respecting wildcard robots rules and request delay. CORS or redirects can prevent inspection. Checks leave selection and sitemap output unchanged.

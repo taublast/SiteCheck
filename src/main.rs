@@ -1,6 +1,6 @@
 use drawnui::{
-    App, Frame,
-    skia::{Canvas, Color, Paint, PaintStyle, Rect, paint::Cap},
+    prelude::*,
+    skia::{Canvas, Color, Paint, PaintStyle, Picture, PictureRecorder, Rect, paint::Cap},
 };
 use serde_json::{Value, json};
 use std::{
@@ -14,8 +14,7 @@ struct Map {
     queue: VecDeque<(String, u32)>,
     pages: Vec<(String, String)>,
     selected: HashSet<usize>,
-    hot: i32,
-    running: bool,
+
     output: CString,
 }
 thread_local! {static DATA:RefCell<Map>=RefCell::new(Map::default());}
@@ -52,7 +51,7 @@ impl Map {
         }
         out
     }
-    fn call(&mut self, v: Value) -> Value {
+    fn call(&mut self, mut v: Value) -> Value {
         match v[0].as_str().unwrap_or_default() {
             "reset" => *self = Self::default(),
             "queue" => {
@@ -77,35 +76,24 @@ impl Map {
                     let url = p[0].as_str().unwrap_or_default();
                     if url.len() < 2048
                         && self.pages.len() < 10000
-                        && !self.pages.iter().any(|(u, _)| u == url)
+                        && self.seen.insert(url.to_owned())
                     {
                         self.selected.insert(self.pages.len());
                         self.pages
                             .push((url.into(), p[1].as_str().unwrap_or_default().into()));
                     }
                 }
-                return json!(self.pages);
+                self.seen.clear();
             }
-            "select" => {
-                self.selected = v[1]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|i| i.as_u64().map(|n| n as usize))
-                    .collect()
-            }
-            "export" => return json!(self.export(v[1] == "xml")),
-            "draw" => {
-                self.hot = v[1].as_i64().unwrap_or(0) as i32;
-                self.running = v[2] == true;
-            }
+            "event" => screens::receive(v[1].take()),
+            "commands" => return screens::commands(),
             _ => {}
         }
         json!(self.queue.len())
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn atlas_call(ptr: *const u8, n: usize) -> *const i8 {
+pub unsafe extern "C" fn sitecheck_call(ptr: *const u8, n: usize) -> *const i8 {
     let input = unsafe { std::slice::from_raw_parts(ptr, n) };
     DATA.with_borrow_mut(|m| {
         let result = m.call(serde_json::from_slice(input).unwrap_or_default());
@@ -145,129 +133,139 @@ fn star(c: &Canvas, x: f32, y: f32, r: f32, col: u32) {
     }
     c.restore();
 }
-struct Atlas;
-impl App for Atlas {
-    fn rendering_mode(&self) -> drawnui::RenderingModeType {
-        drawnui::RenderingModeType::Default
+// Vector parts are recorded once at design scale, independent of device density.
+#[derive(Clone)]
+struct SitemapArt {
+    branches: Picture,
+    tiles: [Picture; 4],
+}
+fn record(bounds: Rect, paint: impl FnOnce(&Canvas)) -> Picture {
+    let mut recorder = PictureRecorder::new();
+    paint(recorder.begin_recording(bounds, false));
+    recorder
+        .finish_recording_as_picture(None)
+        .expect("picture recording started")
+}
+impl SitemapArt {
+    fn new() -> Self {
+        thread_local! {static PARTS:SitemapArt=SitemapArt::record_parts();}
+        PARTS.with(Clone::clone)
     }
-    fn frame(&mut self, f: &mut Frame) -> bool {
-        let (hot, busy, n) = DATA.with_borrow(|m| (m.hot, m.running, m.selected.len()));
-        let c = f.surface.canvas();
-        c.clear(Color::TRANSPARENT);
-        let z = (f.width / 460.).min(f.height / 190.);
-        c.save();
-        c.translate((f.width / 2., f.height / 2.));
-        c.scale((z, z));
-        let pulse = if busy {
-            (f.time_ms as f32 / 240.).sin() * 3.
-        } else {
-            0.
-        };
-        for x in [-126., 0., 126.] {
-            let p = paint(INK, 2.3);
-            let mut path = drawnui::skia::PathBuilder::new();
-            path.move_to((0., -28.))
-                .line_to((0., -16.))
-                .cubic_to((0., 9.), (x, -22.), (x, 15.))
-                .line_to((x, 26.));
-            c.draw_path(&path.detach(), &p);
-        }
-        for (x, y, r, col) in [
-            (-158., -43., 7., BLUE),
-            (166., -20., 5., INK),
-            (90., -64., 6., BLUE),
-            (-64., 55., 4., INK),
-            (196., 45., 3., BLUE),
-        ] {
-            star(c, x, y, r, col);
-        }
-        for (x, y) in [
-            (-187., -14.),
-            (132., -52.),
-            (-92., -59.),
-            (64., 38.),
-            (-183., 60.),
-        ] {
-            dot(c, x, y, 2.3, INK);
-        }
-        for i in 0..4 {
-            let x = [0., -126., 0., 126.][i];
-            let y = [-53., 48., 48., 48.][i] + pulse * (i as f32 - 1.5);
-            c.save();
-            c.translate((x, y));
-            c.rotate([-4., -7., 3., 7.][i], None);
-            if hot == i as i32 + 1 {
-                c.scale((1.09, 1.09));
+    fn record_parts() -> Self {
+        let branches = record(Rect::from_xywh(-230., -95., 460., 190.), |c| {
+            for x in [-126., 0., 126.] {
+                let p = paint(INK, 2.3);
+                let mut path = drawnui::skia::PathBuilder::new();
+                path.move_to((0., -28.))
+                    .line_to((0., -16.))
+                    .cubic_to((0., 9.), (x, -22.), (x, 15.))
+                    .line_to((x, 26.));
+                c.draw_path(&path.detach(), &p);
             }
-            let col = [BLUE, 0xb49aff, 0x64dfb1, 0xffb94d][i];
-            block(c, -38., -26., 82., 61., 10., INK, 0.);
-            block(
-                c,
-                -41.,
-                -30.,
-                82.,
-                61.,
-                10.,
-                if i == 0 { BLUE } else { WHITE },
-                0.,
-            );
-            block(c, -41., -30., 82., 61., 10., INK, 2.5);
-            if i == 0 {
-                let p = paint(WHITE, 2.2);
-                c.draw_circle((0., 0.), 19., &p);
-                c.draw_oval(Rect::from_xywh(-8., -19., 16., 38.), &p);
-                for y in [-6., 6.] {
-                    line(c, (-17., y), (17., y), WHITE, 2.);
-                }
-            } else {
-                line(c, (-40., -16.), (40., -16.), INK, 2.);
-                for j in 0..3 {
-                    dot(c, -32. + j as f32 * 6., -23., 1.6, INK);
-                }
-                if i == 1 {
-                    for j in 0..3 {
-                        block(
-                            c,
-                            -27.,
-                            -6. + j as f32 * 10.,
-                            [30., 53., 40.][j],
-                            5.,
-                            2.,
-                            if j == 0 { col } else { INK },
-                            0.,
-                        );
-                    }
-                } else if i == 2 {
-                    block(c, -27., -7., 54., 29., 4., col, 0.);
-                    block(c, -27., -7., 54., 29., 4., INK, 2.);
-                    dot(c, 14., 1., 3.5, WHITE);
-                    for (a, b) in [
-                        ((-24., 19.), (-9., 4.)),
-                        ((-9., 4.), (1., 14.)),
-                        ((1., 14.), (8., 9.)),
-                        ((8., 9.), (21., 21.)),
-                    ] {
-                        line(c, a, b, INK, 2.);
+            for (x, y, r, col) in [
+                (-158., -43., 7., BLUE),
+                (166., -20., 5., INK),
+                (90., -64., 6., BLUE),
+                (-64., 55., 4., INK),
+                (196., 45., 3., BLUE),
+            ] {
+                star(c, x, y, r, col);
+            }
+            for (x, y) in [
+                (-187., -14.),
+                (132., -52.),
+                (-92., -59.),
+                (64., 38.),
+                (-183., 60.),
+            ] {
+                dot(c, x, y, 2.3, INK);
+            }
+        });
+        let bounds = Rect::from_xywh(-52., -42., 104., 84.);
+        let tiles = std::array::from_fn(|i| {
+            record(bounds, |c| {
+                let col = [BLUE, 0xb49aff, 0x64dfb1, 0xffb94d][i];
+                block(c, -38., -26., 82., 61., 10., INK, 0.);
+                block(
+                    c,
+                    -41.,
+                    -30.,
+                    82.,
+                    61.,
+                    10.,
+                    if i == 0 { BLUE } else { WHITE },
+                    0.,
+                );
+                block(c, -41., -30., 82., 61., 10., INK, 2.5);
+                if i == 0 {
+                    let p = paint(WHITE, 2.2);
+                    c.draw_circle((0., 0.), 19., &p);
+                    c.draw_oval(Rect::from_xywh(-8., -19., 16., 38.), &p);
+                    for y in [-6., 6.] {
+                        line(c, (-17., y), (17., y), WHITE, 2.);
                     }
                 } else {
-                    block(c, -21., -8., 18., 12., 3., col, 0.);
-                    block(c, -21., -8., 18., 12., 3., INK, 2.);
-                    block(c, -21., -3., 42., 25., 4., col, 0.);
-                    block(c, -21., -3., 42., 25., 4., INK, 2.);
-                    line(c, (-16., 4.), (16., 4.), WHITE, 2.);
+                    line(c, (-40., -16.), (40., -16.), INK, 2.);
+                    for j in 0..3 {
+                        dot(c, -32. + j as f32 * 6., -23., 1.6, INK);
+                    }
+                    if i == 1 {
+                        for j in 0..3 {
+                            block(
+                                c,
+                                -27.,
+                                -6. + j as f32 * 10.,
+                                [30., 53., 40.][j],
+                                5.,
+                                2.,
+                                if j == 0 { col } else { INK },
+                                0.,
+                            );
+                        }
+                    } else if i == 2 {
+                        block(c, -27., -7., 54., 29., 4., col, 0.);
+                        block(c, -27., -7., 54., 29., 4., INK, 2.);
+                        dot(c, 14., 1., 3.5, WHITE);
+                        for (a, b) in [
+                            ((-24., 19.), (-9., 4.)),
+                            ((-9., 4.), (1., 14.)),
+                            ((1., 14.), (8., 9.)),
+                            ((8., 9.), (21., 21.)),
+                        ] {
+                            line(c, a, b, INK, 2.);
+                        }
+                    } else {
+                        block(c, -21., -8., 18., 12., 3., col, 0.);
+                        block(c, -21., -8., 18., 12., 3., INK, 2.);
+                        block(c, -21., -3., 42., 25., 4., col, 0.);
+                        block(c, -21., -3., 42., 25., 4., INK, 2.);
+                        line(c, (-16., 4.), (16., 4.), WHITE, 2.);
+                    }
                 }
-                if n > 0 {
-                    dot(c, 35., 23., 10., BLUE);
-                    line(c, (30., 23.), (34., 27.), WHITE, 2.);
-                    line(c, (34., 27.), (40., 19.), WHITE, 2.);
-                }
-            }
+            })
+        });
+        Self { branches, tiles }
+    }
+}
+mod screens;
+impl Control for SitemapArt {
+    fn paint(&self, cx: &mut PaintCx<'_>) {
+        let c = cx.canvas;
+        let z = (cx.rect.width() / 460.).min(cx.rect.height() / 190.);
+        c.save();
+        c.translate((cx.rect.center_x(), cx.rect.center_y()));
+        c.scale((z, z));
+        c.draw_picture(&self.branches, None, None);
+        for i in 0..4 {
+            c.save();
+            c.translate(([0., -126., 0., 126.][i], [-53., 48., 48., 48.][i]));
+            c.rotate([-4., -7., 3., 7.][i], None);
+            c.draw_picture(&self.tiles[i], None, None);
             c.restore();
         }
         c.restore();
-        busy
     }
 }
 fn main() {
-    drawnui::run("Maplet", || Box::new(Atlas));
+    drawnui::run("DrawnUI SiteCheck", || Box::new(screens::ui()));
 }

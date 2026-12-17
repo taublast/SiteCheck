@@ -1,79 +1,9 @@
 'use strict'
-const $=id=>document.getElementById(id)
-const icons={
-history:'M3 5v5h5 M3 10a9 9 0 1 1 1 7 M12 7v5l3 2',
-help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3q-1 .4-1 2 M12 17h.01',
-globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2q-8 10 0 20 8-10 0-20',
-upload:'M4 15v5h16v-5 M12 15V3m-5 5 5-5 5 5',
-download:'M4 15v5h16v-5 M12 3v12m-5-5 5 5 5-5',
-link:'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
-arrow:'M3 12h17m-7-7 7 7-7 7',down:'M6 9l6 6 6-6',
-sliders:'M3 7h4m4 0h10M3 17h10m4 0h4 M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
-play:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M10 8v8l6-4z',
-lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2',
-user:'M5 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
-check:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6',
-again:'M4 5v5h5 M4 10a8 8 0 1 1 1 7'}
-for(const el of document.querySelectorAll('i')) el.outerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[el.dataset.icon]+'"/></svg>'
-let host,importing=false,busy=false,controller,pages=[],selected=new Set(),shown=[],issues=[],hot=0
-const fail=msg=>{ $('error').textContent=msg;$('error').hidden=!msg }
-const ready=DrawnUi.start({canvas:$('canvas'),create:createDrawnUi}).then(h=>{
- host=h;$('go').disabled=false
-}).catch(e=>{fail('WASM failed to start. Serve this folder over HTTP and reload.');console.error(e)})
+let host,controller,issues=[],cards=new Map()
 function rust(...args){
  const m=host.module,bytes=new TextEncoder().encode(JSON.stringify(args)),p=m._dui_alloc(bytes.length)
- try{m.HEAPU8.set(bytes,p);return JSON.parse(m.UTF8ToString(m._atlas_call(p,bytes.length)))}
+ try{m.HEAPU8.set(bytes,p);return JSON.parse(m.UTF8ToString(m._sitecheck_call(p,bytes.length)))}
  finally{m._dui_free(p,bytes.length)}
-}
-function draw(i=0){if(host){hot=i;rust('draw',i,busy);host.requestFrame()}}
-$('canvas').onpointermove=e=>{
- const r=e.target.getBoundingClientRect(),z=Math.min(r.width/460,r.height/190)
- const x=(e.clientX-r.left-r.width/2)/z,y=(e.clientY-r.top-r.height/2)/z
- const index=[0,-126,0,126].findIndex((v,i)=>Math.abs(x-v)<45&&Math.abs(y-(i?48:-53))<35)+1
- if(index!==hot)draw(index)
-}
-$('canvas').onpointerleave=()=>draw()
-function mode(value){
- importing=value;fail('')
- $('importTab').setAttribute('aria-pressed',value);$('crawlTab').setAttribute('aria-pressed',!value)
- $('paste').hidden=!value;$('address').hidden=$('settings').hidden=value
- $('advanced').hidden=value||$('settings').getAttribute('aria-expanded')==='false'
- for(const el of $('advanced').querySelectorAll('input,select'))el.disabled=value
-}
-$('crawlTab').onclick=()=>mode(false);$('importTab').onclick=()=>mode(true)
-$('settings').onclick=()=>{$('advanced').hidden=!$('advanced').hidden;$('settings').setAttribute('aria-expanded',!$('advanced').hidden)}
-$('file').onchange=async e=>{
- const f=e.target.files[0];if(!f)return
- if(f.size>10000000)return fail('Choose file under 10 MB.')
- $('urls').value=await f.text();e.target.value=''
-}
-function dialog(title){
- $('title').textContent=title;$('content').replaceChildren();$('modal').showModal()
- return (tag,text,action)=>{const item=document.createElement(tag);item.textContent=text;if(action)item.onclick=action;$('content').append(item);return item}
-}
-$('closeBtn').onclick=()=>$('modal').close()
-$('help').onclick=()=>{
- const add=dialog('How it works')
- add('p','1. Enter your website URL. Maplet checks robots.txt, then follows same-origin HTML links one request at a time. Use final URLs. Redirects and JavaScript-rendered links are skipped.')
- add('p','2. If browser access is blocked, host Maplet on your site or import URLs from TXT or sitemap XML. Delays control request speed. Cross-origin reads still require CORS permission.')
- add('p','3. Review pages and download sitemap.xml. Place it at your site root and submit its URL to your search console.')
- add('p','Social previews use Open Graph and X / Twitter tags, then HTML title and description. Select any card for details. Imported lists stay offline until you choose Check social previews. Images may load from external hosts, including when reopening history.')
- add('p','Only crawl sites you have permission to scan. Requests omit credentials. Recent results stay in local browser storage until cleared or evicted.')
-}
-function historyData(){try{return JSON.parse(localStorage.getItem('maplet-v1'))||[]}catch{return []}}
-function remember(){
- try{recordId ||= Date.now();let items=historyData().filter(item=>item.time!==recordId);items.unshift({time:recordId,pages,issues,cards:[...cards],mainURL});items=items.slice(0,5)
- while(items.length){try{localStorage.setItem('maplet-v1',JSON.stringify(items));return}catch{items.pop()}}}catch{}
- $('note').textContent+=' History storage unavailable.'
-}
-$('historyBtn').onclick=()=>{
- const add=dialog('Recent sitemaps'),items=historyData()
- if(!items.length)return add('p','No saved sitemaps in this browser yet.')
- items.forEach(item=>add('button',new URL(item.pages[0][0]).host+' · '+item.pages.length+' URLs · '+new Date(item.time).toLocaleString(),async()=>{
- if(busy)return
- await ready;$('modal').close();reset();issues=item.issues;recordId=item.time;cards=new Map(item.cards||[]);feature(item.mainURL||"");finish(item.pages,false)
- }).disabled=busy)
- add('button','Clear history',()=>{localStorage.removeItem('maplet-v1');$('modal').close()})
 }
 function normalize(raw,base,keep=true){
  const u=new URL(raw,base)
@@ -99,49 +29,19 @@ function parse(text){
  return [u.href,date(d)]
  })
 }
-function screen(id){
- for(const key of ['start','progress','result'])$(key).hidden=key!==id
- document.body.classList.toggle('active',id!=='start')
+const historyKey='sitecheck-v1',legacyKey='maplet-v1'
+function historyData(){
+ try{
+  const current=localStorage.getItem(historyKey)
+  const saved=current??localStorage.getItem(legacyKey)
+  if(!saved)return []
+  const records=JSON.parse(saved)
+  if(current===null){
+   try{localStorage.setItem(historyKey,saved);localStorage.removeItem(legacyKey)}catch{}
+  }
+  return records
+ }catch{return []}
 }
-function reset(){cards.clear();recordId=offset=0;feature('');$('checks').textContent='';$('socialOn').checked=true;rust('reset');pages=[];issues=[];selected.clear();fail('');$('search').value='';screen('start');draw()}
-$('restart').onclick=reset
-function finish(rows,save=true){
- pages=rust('pages',rows)
- if(!pages.length)throw Error(issues[0]||'No indexable HTML pages found.')
- selected=new Set(pages.map((_,i)=>i))
- screen('result');$('note').textContent=issues.join(' · ')
- render();draw();if(save)remember()
-}
-function sync(){
- $('count').textContent=selected.size+' of '+pages.length+' URLs selected'
- $('toggle').textContent=shown.every(i=>selected.has(i))?'Deselect shown':'Select shown'
- $('toggle').disabled=!shown.length
- $('download').disabled=$('preview').disabled=!selected.size
-}
-function render(){
- const q=$('search').value.toLowerCase(),list=$('list');shown=[];list.replaceChildren()
- pages.forEach(([url],i)=>{
- if(!url.toLowerCase().includes(q))return
- shown.push(i);if(shown.length<=offset||shown.length>offset+pageSize)return;const l=document.createElement('label'),box=document.createElement('input')
- box.type='checkbox';box.checked=selected.has(i)
- box.onchange=()=>{box.checked?selected.add(i):selected.delete(i);sync()}
- l.append(box,url);const row=element('div','entry');row.dataset.idx=i;row.append(l);list.append(row)
- })
- if(!shown.length)list.textContent='No matching URLs'
- sync();renderSocial();list.scrollTop=0
-}
-$('search').oninput=()=>{offset=0;render()}
-$('toggle').onclick=()=>{const remove=shown.every(i=>selected.has(i));shown.forEach(i=>remove?selected.delete(i):selected.add(i));render()}
-$('format').onchange=()=>$('download').lastChild.textContent='Download '+$('format').value.toUpperCase()
-function output(){rust('select',[...selected]);return rust('export',$('format').value)}
-$('preview').onclick=()=>dialog('sitemap.'+$('format').value)('pre',output())
-$('download').onclick=()=>{
- const a=document.createElement('a'),ext=$('format').value
- a.href=URL.createObjectURL(new Blob([output()],{type:ext==='xml'?'application/xml':'text/plain'}))
- a.download='sitemap.'+ext;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
-}
-$('demo').onclick=async()=>{await ready;if(!host)return;reset();issues=['Sample data · No website requests sent'];sample()}
-
 // Interpret wildcard user-agent groups. Longest matching rule wins.
 function policy(text){
  let group=[],rules=[],started=false,delay=0
@@ -190,24 +90,22 @@ function wait(ms,signal){
  signal.addEventListener('abort',abort,{once:true})
  })
 }
-async function crawl(seed,signal){
- const max=+$('limit').value,depth=+$('depth').value,keep=$('query').checked
+async function crawl(seed,signal,max,depth,delay,keep,modified){
  const root=normalize(seed,undefined,keep)
- feature(root.href);$('status').textContent='Checking robots.txt';$('current').textContent=root.origin
+ emit('main',root.href,null)
  const robots=await request(root.origin+'/robots.txt',signal)
  if(!robots.ok&&![404,410].includes(robots.status))throw Error('Cannot verify robots.txt (HTTP '+robots.status+'). Try Import URLs.')
  const rules=policy(robots.ok?await read(robots):'')
  if(!rules.allowed(root))throw Error('robots.txt disallows this starting page.')
  if(rules.delay>300000)throw Error('Requested crawl delay exceeds five minutes. Crawl stopped.')
- const pause=Math.max(rules.delay,+$('delay').value)
+ const pause=Math.max(rules.delay,delay)
  let pending=rust('queue',[root.href],0,max),checked=0,skipped=0,blocked=0
  const rows=[]
  try{
  while(pending){
  signal.throwIfAborted()
  const [url,level]=rust('next');pending--
- $('status').textContent=checked+' checked · '+rows.length+' included · '+(pending+1)+' pending'
- $('current').textContent=url
+ emit('progress',checked+' checked · '+rows.length+' included · '+(pending+1)+' pending',url)
  await wait(pause,signal);checked++
  let r,html
  try{
@@ -227,11 +125,11 @@ async function crawl(seed,signal){
  const directives=[r.headers.get('x-robots-tag'),...Array.from(doc.querySelectorAll('meta[name="robots" i]'),m=>m.content)].join(',').toLowerCase().split(/[\s,]+/)
  let base=url
  try{base=new URL(doc.querySelector('base[href]')?.getAttribute('href')??'',url).href}catch{}
- rememberCard(url,doc,base)
+ const meta=extract(doc,base);cards.set(url,meta);if(level===0)emit('main',url,meta)
  const canonical=doc.querySelector('link[rel~="canonical" i]')?.getAttribute('href')
  let duplicate=false
  try{duplicate=!!canonical&&normalize(canonical,base,keep).href!==url}catch{}
- if(!duplicate&&!directives.some(x=>['none','noindex'].includes(x)))rows.push([url,$('modified').checked?date(r.headers.get('last-modified')):''])
+ if(!duplicate&&!directives.some(x=>['none','noindex'].includes(x)))rows.push([url,modified?date(r.headers.get('last-modified')):''])
  else skipped++
  if(level>=depth||directives.some(x=>['none','nofollow'].includes(x)))continue
  const links=[]
@@ -256,23 +154,116 @@ async function crawl(seed,signal){
  if(checked>=max)issues.push('Page limit reached')
  return rows
 }
-$('stop').onclick=()=>controller?.abort()
-$('form').onsubmit=async e=>{
- e.preventDefault();if(!host||busy)return
- reset()
- try{
- if(importing)return finish(parse($('urls').value))
- const raw=$('url').value.trim()
- if(!raw)throw Error('Enter website URL to start.')
- if(/^[a-z]+:\/\//i.test(raw)&&!/^https?:/i.test(raw))throw Error('Use HTTP or HTTPS.')
- const root=normalize(/^https?:\/\//i.test(raw)?raw:'https://'+raw)
- busy=true;controller=new AbortController();screen('progress');draw()
- const rows=await crawl(root.href,controller.signal)
- if(!rows.length&&controller.signal.aborted){feature('');return screen('start')}
- finish(rows)
- }catch(err){
- screen('start')
- if(!controller?.signal.aborted)fail(err instanceof TypeError&&!importing?'Cannot read site. Check URL, redirects and CORS permissions for website and robots.txt, or use Import URLs.':err.message)
- }finally{busy=false;controller=null;draw()}
+function emit(...event){
+ rust('event',event)
+ host.requestFrame()
 }
-
+const picker=document.getElementById('file')
+picker.onchange=async()=>{
+ const file=picker.files[0];picker.value=''
+ if(!file)return
+ try{
+ if(file.size>10000000)throw Error('Choose file under 10 MB.')
+ emit('file',await file.text())
+ }catch(e){emit('error',e.message)}
+}
+let activeRecord
+function save(record){
+ try{
+ const history=historyData().filter(r=>r.time!==record.time)
+ history.unshift(record);history.length=Math.min(history.length,5)
+ while(history.length){
+ try{localStorage.setItem(historyKey,JSON.stringify(history));return}
+ catch{history.pop()}
+ }
+ }catch{}
+ emit('storage','History storage unavailable.')
+}
+function finish(rows){
+ const pages=Array.from(new Map(rows.map(row=>[row[0],row])).values())
+ if(!pages.length)throw Error(issues[0]||'No indexable pages found.')
+ activeRecord={time:Date.now(),pages,issues,cards:[...cards],mainURL:cards.keys().next().value||''}
+ emit('results',activeRecord);save(activeRecord)
+}
+async function inspect(urls,delay,signal){
+ const origin=normalize(urls[0]).origin
+ const robots=await request(origin+'/robots.txt',signal)
+ if(!robots.ok&&![404,410].includes(robots.status))throw Error('Cannot verify robots.txt.')
+ const rules=policy(robots.ok?await read(robots):'')
+ if(rules.delay>300000)throw Error('Crawl delay exceeds five minutes.')
+ let checked=0
+ for(const url of urls){
+ signal.throwIfAborted()
+ const target=normalize(url)
+ let data
+ if(target.origin!==origin||!rules.allowed(target))data={error:'Excluded by crawl rules'}
+ else{
+ await wait(Math.max(delay,rules.delay),signal)
+ try{
+ const r=await request(url,signal)
+ if(!r.ok||!/(text\/html|application\/xhtml\+xml)/i.test(r.headers.get('content-type')))throw Error('HTML unavailable · HTTP '+r.status)
+ const t=document.createElement('template');t.innerHTML=await read(r)
+ let base=url
+ try{base=new URL(t.content.querySelector('base[href]')?.getAttribute('href')||url,url).href}catch{}
+ data=extract(t.content,base)
+ }catch(e){
+ if(signal.aborted||e.message.includes('requested a pause'))throw e
+ data={error:e instanceof TypeError?'Blocked or unreachable':e.message}
+ }
+ }
+ cards.set(url,data)
+ emit('card',url,data,++checked+' of '+urls.length+' checked')
+ }
+}
+async function execute([action,arg,...options]){
+ try{
+ switch(action){
+ case 'file':picker.click();return
+ case 'stop':controller?.abort();return
+ case 'download':{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([arg],{type:options[0]==='xml'?'application/xml':'text/plain'}))
+ a.download='sitemap.'+options[0];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);return
+ }
+ case 'history':return emit('history',historyData().map(r=>[new URL(r.pages[0][0]).host,r.pages.length,new Date(r.time).toLocaleString()]))
+ case 'clear':localStorage.removeItem(historyKey);localStorage.removeItem(legacyKey);return emit('history',[])
+ case 'restore':
+ activeRecord=historyData()[arg]
+ if(!activeRecord)throw Error('History item no longer available.')
+ cards=new Map(activeRecord.cards||[]);return emit('results',activeRecord)
+ case 'inspect':{
+ controller=new AbortController()
+ let status='Checks complete'
+ try{await inspect(arg,options[0],controller.signal)}
+ catch(e){status=controller.signal.aborted?'Stopped':e instanceof TypeError?'Check URL and CORS permissions.':e.message}
+ controller=null
+ if(activeRecord){activeRecord.cards=[...cards];activeRecord.mainURL=cards.keys().next().value||'';save(activeRecord)}
+ return emit('checked',status)
+ }
+ case 'import':
+ case 'crawl':{
+ rust('reset');cards.clear();issues=[]
+ if(action==='import')return finish(parse(arg))
+ if(/^[a-z]+:\/\//i.test(arg)&&!/^https?:/i.test(arg))throw Error('Use HTTP or HTTPS.')
+ const url=normalize(/^https?:\/\//i.test(arg.trim())?arg.trim():'https://'+arg.trim())
+ controller=new AbortController()
+ try{
+ const rows=await crawl(url.href,controller.signal,...options)
+ if(!rows.length&&controller.signal.aborted)return emit('error','Crawl stopped.')
+ finish(rows)
+ }finally{controller=null}
+ }
+ }
+ }catch(e){emit('error',e instanceof TypeError?'Cannot read site. Check URL and CORS permissions or import URLs.':e.message)}
+}
+window.sitecheckDispatch=()=>{for(const command of rust('commands'))execute(command)}
+DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi,
+ // WebKit can lose WebGL canvas contents after viewport changes.
+ configure(module){
+  if(navigator.vendor==='Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent)){
+   module._sitecheck_cpu_presentation()
+  }
+ }
+})
+.then(h=>{host=h;document.getElementById('boot').remove()})
+.catch(e=>{document.getElementById('boot').textContent='Could not start DrawnUI SiteCheck.';console.error(e)})

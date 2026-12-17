@@ -370,14 +370,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atlas"
-version = "0.1.0"
-dependencies = [
- "drawnui",
- "serde_json",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2238,6 +2230,14 @@ name = "siphasher"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+
+[[package]]
+name = "sitecheck"
+version = "0.1.0"
+dependencies = [
+ "drawnui",
+ "serde_json",
+]
 
 [[package]]
 name = "skia-svg-macros"
