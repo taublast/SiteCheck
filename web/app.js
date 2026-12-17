@@ -91,7 +91,7 @@ function wait(ms,signal){
  })
 }
 // Keep HTML text in memory only. Send one report across WASM boundary on demand.
-const reports=new Map(),maxText=64000,maxCache=4000000
+const reports=new Map(),maxText=64000,maxCache=4000000,drawn=new Map()
 let cachedChars=0,textRequest
 function forget(url){
  const old=reports.get(url)
@@ -100,10 +100,42 @@ function forget(url){
 function resetReports(){
  textRequest?.abort()
  reports.clear()
+ drawn.clear()
  cachedChars=0
 }
 function robotsTags(doc,r){
  return [r.headers.get('x-robots-tag'),...Array.from(doc.querySelectorAll('meta[name="robots" i]'),m=>m.content)].filter(Boolean).join(', ')
+}
+// DrawnUI SEO Pre-render pages: tags it manages appear once, route pages name their route, links stay
+// inside the app's folder, each page has text of its own.
+function drawnChecks(doc,url,base){
+ const marked=doc.querySelector('meta[name="generator" i][content="drawnui prerender" i]')
+ const stat=doc.getElementById?.('dui-static')||doc.querySelector('#dui-static')
+ if(!marked&&!stat)return []
+ const notes=[],folder=new URL('./',base).href
+ const count=(sel)=>doc.querySelectorAll(sel).length
+ const keys=['description','og:title','og:description','og:url','og:image','og:image:alt','twitter:title','twitter:description','twitter:image','twitter:image:alt']
+ const twice=[['title',count('title')],['base',count('base')],['canonical',count('link[rel~="canonical" i]')]]
+ for(const k of keys)twice.push([k,count(`meta[name="${k}" i],meta[property="${k}" i]`)])
+ const dup=twice.filter(([,n])=>n>1).map(([k,n])=>k+' ×'+n)
+ if(dup.length)notes.push('DrawnUI · duplicate head tags: '+dup.join(', '))
+ if(url.split(/[?#]/)[0].replace(/index\.html$/,'')!==folder&&!doc.querySelector('meta[name="dui-route" i]'))notes.push('DrawnUI · route page without dui-route meta')
+ const canonical=doc.querySelector('link[rel~="canonical" i]')?.getAttribute('href')
+ if(canonical){try{if(new URL(canonical,base).href!==url.split('#')[0])notes.push('DrawnUI · canonical '+new URL(canonical,base).href+' is not this page')}catch{}}
+ const text=(n)=>(n?.textContent||'').replace(/\s+/g,' ').trim()
+ const main=stat?Array.from(stat.children).filter(n=>n.localName!=='nav').map(text).join(' ').trim():''
+ const nav=stat?text(stat.querySelector('nav')):''
+ notes.push('DrawnUI · main text '+main.length+' characters, navigation '+nav.length)
+ if(!main)notes.push('DrawnUI · page has no text of its own')
+ else{
+  const same=[...drawn].find(([u,m])=>m===main&&u!==url)
+  if(same)notes.push('DrawnUI · same main text as '+same[0])
+  drawn.set(url,main)
+ }
+ const outside=new Set()
+ for(const a of doc.querySelectorAll('#dui-static a[href]')){try{const u=new URL(a.getAttribute('href'),base).href;if(!u.startsWith(folder))outside.add(u)}catch{}}
+ if(outside.size)notes.push('DrawnUI · links outside the app folder: '+[...outside].slice(0,5).join(', '))
+ return notes
 }
 function report(doc,r,url,base){
  const notes=[],lines=[]
@@ -150,6 +182,7 @@ function report(doc,r,url,base){
  const title=doc.querySelector('title')?.textContent.trim()
  const description=doc.querySelector('meta[name="description" i]')?.content.trim()
  notes.push('Title · '+(title?.slice(0,300)||'Missing'),'Description · '+(description?.slice(0,500)||'Missing'))
+ notes.push(...drawnChecks(doc,url,base))
  const words=text.match(/\S+/g)?.length||0
  const summary=words+' words · '+headings+' headings · HTTP '+r.status
  forget(url)
@@ -227,6 +260,20 @@ async function crawl(seed,signal,max,depth,delay,keep,modified){
  else if(rows.length)issues.push(e.message)
  else throw e
  }
+ if(drawn.size)try{
+  // DrawnUI pages: the sitemap next to the app lists the pages the crawl reached, and no others.
+  const folder=new URL('./',[...drawn.keys()][0]).href,listed=new Set()
+  for(const name of ['sitemap.xml','sitemap-pages.xml']){
+   const m=await request(new URL(name,folder).href,signal)
+   if(m.ok)for(const x of (await read(m)).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g))listed.add(x[1].replace(/&amp;/g,'&'))
+  }
+  if(listed.size){
+   const found=new Set(rows.map(x=>x[0]))
+   const missing=[...listed].filter(u=>u.startsWith(folder)&&!found.has(u)),extra=[...found].filter(u=>drawn.has(u)&&!listed.has(u))
+   if(missing.length)issues.push('DrawnUI · in sitemap, not reached by links: '+missing.slice(0,5).join(', '))
+   if(extra.length)issues.push('DrawnUI · reached by links, missing from sitemap: '+extra.slice(0,5).join(', '))
+  }
+ }catch(e){if(signal.aborted)throw e}
  if(skipped)issues.push(skipped+' skipped or unreadable pages')
  if(blocked)issues.push(blocked+' links excluded by robots.txt')
  if(checked>=max)issues.push('Page limit reached')
