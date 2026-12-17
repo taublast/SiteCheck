@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maplet · Free XML Sitemap Generator</title>
+<link rel="stylesheet" href="style.css"><link rel="icon" href="mark.svg">
+<header><div class="brand"><img src="mark.svg" width="36" alt="">Maplet</div>
+<nav><button id="historyBtn"><i data-icon="history"></i>History</button><button id="help"><i data-icon="help"></i>How it works</button></nav></header>
+<main>
+<div class="art"><canvas id="canvas" aria-label="Illustrated sitemap with three linked pages"></canvas></div>
+<h1>XML Sitemap Generator</h1>
+<p class="lead">Discover pages on your website and download your sitemap for free.</p>
+<section id="panel">
+<div id="start">
+<div class="tabs"><button id="crawlTab" aria-pressed="true"><i data-icon="globe"></i>Crawl website</button><button id="importTab" aria-pressed="false"><i data-icon="upload"></i>Import URLs</button></div>
+<form id="form">
+<div id="paste" hidden><textarea id="urls" aria-label="URLs or sitemap XML" placeholder="Paste URLs, one per line, or paste sitemap XML"></textarea>
+<label class="link"><i data-icon="upload"></i>Choose XML or TXT file<input type="file" id="file" accept=".xml,.txt"></label></div>
+<div class="row"><label id="address"><i data-icon="link"></i><input id="url" aria-label="Website URL" inputmode="url" placeholder="https://example.com" autocomplete="url" spellcheck="false"></label>
+<button class="primary" id="go" disabled>Generate sitemap <i data-icon="arrow"></i></button></div>
+<div class="options"><button type="button" id="settings" aria-expanded="false"><i data-icon="sliders"></i>Crawl settings <i data-icon="down"></i></button>
+<button type="button" class="link" id="demo"><i data-icon="play"></i>Try demo</button></div>
+<div id="advanced" hidden>
+<label>Page limit<input id="limit" type="number" min="1" max="10000" value="500" required></label>
+<label>Link depth<input id="depth" type="number" min="0" max="50" value="10" required></label>
+<label>Request delay<select id="delay"><option value="1000">1 second</option><option value="2000" selected>2 seconds</option><option value="5000">5 seconds</option><option value="10000">10 seconds</option></select></label>
+<label><input type="checkbox" id="query"> Keep query strings</label>
+<label><input type="checkbox" id="modified" checked> Include last modified dates</label>
+</div>
+</form></div>
+<div id="feature" aria-live="polite" hidden></div>
+<div id="progress" hidden><div class="split"><strong id="status" role="status"></strong><button id="stop">Stop crawl</button></div><progress></progress><small id="current"></small></div>
+<div id="result" hidden>
+<div class="split"><h2 id="count"></h2><button id="restart"><i data-icon="again"></i>Start over</button></div>
+<p id="note"></p>
+<div class="split"><input type="search" placeholder="Filter URLs" aria-label="Filter URLs" id="search"><button id="toggle"></button></div>
+<div class="split tools"><label><input type="checkbox" id="socialOn" checked>Social previews</label><button class="link" id="inspect">Check social previews</button></div>
+<small id="checks" role="status"></small>
+<div id="list"></div>
+<div id="pager" class="split" hidden><button id="previous">Previous</button><small id="range"></small><button id="next">Next</button></div>
+<div class="split"><select id="format" aria-label="Export format"><option value="xml">XML sitemap</option><option value="txt">Plain text</option></select><button id="preview">Preview</button><button id="download" class="primary"><i data-icon="download"></i>Download XML</button></div>
+</div>
+<div role="alert" id="error" hidden></div>
+</section>
+<div class="trust"><span><i data-icon="lock"></i>Runs in your browser</span><b>·</b><span><i data-icon="user"></i>No sign-up</span><b>·</b><span><i data-icon="check"></i>Free forever</span></div>
+</main>
+<dialog id="modal"><div class="split"><h2 id="title"></h2><button id="closeBtn" aria-label="Close">✕</button></div><div id="content"></div></dialog>
+<script src="atlas.js"></script><script src="drawnui_host.js"></script><script src="app.js"></script><script src="social.js"></script></html>

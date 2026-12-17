@@ -1,0 +1,10 @@
+[package]
+name="atlas"
+version="0.1.0"
+edition="2024"
+[workspace]
+[dependencies]
+drawnui="=1.8.5"
+serde_json="1"
+[profile.release]
+opt-level=2
