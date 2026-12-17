@@ -8,7 +8,7 @@ async function checkSeo(browser,base){
   const site=new URL(process.env.SITECHECK_URL||'https://sitecheck.drawnui.net/').href
   const image=new URL('og.png',site).href
   const title='DrawnUI SiteCheck · Sitemaps, Social Previews & Crawler Text'
-  const description='Check Open Graph and X cards, inspect page text before JavaScript runs and download XML sitemaps for free in your browser.'
+  const description='Test your site in seconds: check Open Graph and X cards, see page text before JavaScript runs and download XML sitemaps for free in your browser.'
   const alt='DrawnUI SiteCheck showing sitemap results and social card preview'
   async function expectOne(selector,value,attribute){
    const node=page.locator(selector)
