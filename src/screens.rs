@@ -1409,11 +1409,11 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                     .padding((8, 10))
                     .horizontal_options(LayoutOptions::Center)
                     .accessibility_role(Aria::LINK)
-                    .accessibility_hint("Opens drawnui.net")
+                    .accessibility_hint("Opens DrawnUI for Rust")
                     .on_hovered(|me, _: &mut State, _, on| {
                         me.set_text_color(if on { Color::new(0xff193cb5) } else { ACCENT })
                     })
-                    .on_tapped(|_, _: &mut State, cx| cx.open_url("https://drawnui.net"))
+                    .on_tapped(|_, _: &mut State, cx| cx.open_url("https://drawnui.net/articles/rust/"))
                     .into(),
             );
         }
