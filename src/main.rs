@@ -255,6 +255,17 @@ impl Control for SitemapArt {
         c.save();
         c.translate((cx.rect.center_x(), cx.rect.center_y()));
         c.scale((z, z));
+        // Fade dots toward illustration edges on both narrow and wide canvases.
+        let mut dots = paint(0x9cb5ef, 0.);
+        for i in -19..=19 {
+            for j in -5..=5 {
+                let weight = 1. - (i as f32 / 19.).powi(2) - (j as f32 / 5.5).powi(2);
+                if weight > 0. {
+                    dots.set_alpha_f(weight * 0.6);
+                    c.draw_circle((i as f32 * 18., j as f32 * 18.), 1.18, &dots);
+                }
+            }
+        }
         c.draw_picture(&self.branches, None, None);
         for i in 0..4 {
             c.save();

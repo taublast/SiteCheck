@@ -1,7 +1,7 @@
 use super::*;
 use drawnui::{Detached, PopupId, PopupWindowOptions};
 use std::collections::HashMap;
-const BG: Color = Color::new(0xfff6f8fe);
+const BG: Color = Color::new(0xfff8faff);
 const PAPER: Color = Color::WHITE;
 const NAVY: Color = Color::new(0xff14213d);
 const MUTED: Color = Color::new(0xff52627c);
@@ -261,16 +261,28 @@ fn nav(a: &State) -> Build<SkiaLayout> {
     } else {
         if a.screen != "progress" && !a.scanning {
             children.push(
-                button("History", |_, _| send(json!(["history"])))
-                    .width_request(if a.tiny { 84 } else { 100 })
-                    .column(1)
-                    .into(),
+                action(
+                    button("History", |_, _| send(json!(["history"]))),
+                    "History",
+                    "history",
+                    MUTED,
+                    a.narrow,
+                )
+                .width_request(if a.tiny { 84 } else { 100 })
+                .column(1)
+                .into(),
             )
         }
         children.push(
-            button(if a.narrow { "Help" } else { "How it works" }, |a, cx| {
-                a.open("help", cx)
-            })
+            action(
+                button(if a.narrow { "Help" } else { "How it works" }, |a, cx| {
+                    a.open("help", cx)
+                }),
+                if a.narrow { "Help" } else { "How it works" },
+                "help",
+                MUTED,
+                a.narrow,
+            )
             .width_request(if a.narrow { 72 } else { 138 })
             .column(2)
             .into(),
@@ -282,46 +294,210 @@ fn nav(a: &State) -> Build<SkiaLayout> {
         .column_spacing(6)
         .children(children)
 }
+// Original Maplet line art. Keep icons decorative so controls retain their names.
+fn icon(name: &str, color: Color, size: i32) -> Build<SkiaSvg> {
+    let path = match name {
+        "history" => "M3 5v5h5 M3 10a9 9 0 1 1 1 7 M12 7v5l3 2",
+        "help" => {
+            "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3q-1 .4-1 2 M12 17h.01"
+        }
+        "globe" => "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2q-8 10 0 20 8-10 0-20",
+        "upload" => "M4 15v5h16v-5 M12 15V3m-5 5 5-5 5 5",
+        "download" => "M4 15v5h16v-5 M12 3v12m-5-5 5 5 5-5",
+        "link" => {
+            "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"
+        }
+        "arrow" => "M3 12h17m-7-7 7 7-7 7",
+        "down" => "M6 9l6 6 6-6",
+        "sliders" => {
+            "M3 7h4m4 0h10M3 17h10m4 0h4 M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
+        }
+        "play" => "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M10 8v8l6-4z",
+        "lock" => "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2",
+        "user" => "M5 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+        "check" => "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6",
+        "again" => "M4 5v5h5 M4 10a8 8 0 1 1 1 7",
+        "up" => "M6 15l6-6 6 6",
+        _ => unreachable!(),
+    };
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="{path}" stroke="#{:02x}{:02x}{:02x}" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        color.r(),
+        color.g(),
+        color.b()
+    );
+    SkiaSvg::from_string(svg)
+        .width_request(size)
+        .height_request(size)
+        .vertical_options(LayoutOptions::Center)
+        .input_transparent(true)
+        .accessibility_role(Aria::PRESENTATION)
+}
+// Keep native DrawnUI button responsible for focus, activation and accessible label.
+fn action(
+    base: Build<SkiaButton>,
+    title: &str,
+    symbol: &str,
+    color: Color,
+    small: bool,
+) -> Build<SkiaLayout> {
+    let primary = matches!(symbol, "arrow" | "download");
+    let size = if primary {
+        16
+    } else if small {
+        13
+    } else {
+        14
+    };
+    let caption = SkiaLabel::new(title)
+        .font_family("Bold")
+        .font_size(size)
+        .text_color(color)
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::PRESENTATION);
+    let mut parts: Vec<Detached> = vec![];
+    if symbol != "arrow" {
+        parts.push(icon(symbol, color, if small { 16 } else { 18 }).into());
+    }
+    parts.push(caption.into());
+    if symbol == "arrow" {
+        parts.push(icon("arrow", color, 19).into())
+    }
+    if symbol == "sliders" && !small {
+        parts.push(
+            icon(
+                if title == "Hide settings" {
+                    "up"
+                } else {
+                    "down"
+                },
+                color,
+                16,
+            )
+            .into(),
+        );
+    }
+    let content = SkiaRow::new()
+        .spacing(if small { 5 } else { 8 })
+        .center()
+        .input_transparent(true)
+        .children(parts);
+    let bg = if primary {
+        Color::new(0xff315bf4)
+    } else {
+        Color::TRANSPARENT
+    };
+    let hover = if primary {
+        ACCENT
+    } else {
+        Color::new(0xffedf2ff)
+    };
+    let height = if primary { 56 } else { 44 };
+    let hit = base
+        .fill_x()
+        .height_request(height)
+        .text_color(Color::TRANSPARENT)
+        .background_color(bg)
+        .padding(0)
+        .on_hovered(move |me, _: &mut State, _, on| {
+            me.set_background_color(if on { hover } else { bg })
+        });
+    SkiaLayer::new()
+        .height_request(height)
+        .children((hit, content))
+}
+fn benefit(name: &str, title: &str) -> Build<SkiaLayout> {
+    SkiaRow::new()
+        .spacing(7)
+        .vertical_options(LayoutOptions::Center)
+        .children((
+            icon(name, MUTED, 17),
+            ink(title)
+                .font_size(13)
+                .text_color(MUTED)
+                .vertical_options(LayoutOptions::Center),
+        ))
+}
+fn benefits(narrow: bool) -> Build<SkiaLayout> {
+    let browser = benefit("lock", "Runs in your browser");
+    let signup = benefit("user", "No sign-up");
+    let free = benefit("check", "Free forever");
+    let row = || {
+        SkiaRow::new()
+            .spacing(if narrow { 14 } else { 25 })
+            .horizontal_options(LayoutOptions::Center)
+    };
+    if narrow {
+        stack().spacing(9).children((
+            browser.horizontal_options(LayoutOptions::Center),
+            row().children((signup, free)),
+        ))
+    } else {
+        row().children((browser, signup, free))
+    }
+}
 fn tab(
     name: &str,
+    symbol: &str,
     selected: bool,
+    tiny: bool,
     run: impl FnMut(&mut State, &mut Cx) + 'static,
-) -> Build<SkiaButton> {
-    let bg = if selected { NAVY } else { LIGHT };
-    button(name, run)
-        .background_color(bg)
-        .text_color(if selected { PAPER } else { NAVY })
-        .accessibility_is_pressed(Some(selected))
-        .on_hovered(move |me, _: &mut State, _, over| {
-            me.set_background_color(if over {
-                if selected {
-                    ACCENT
-                } else {
-                    Color::new(0xffd9e4ff)
-                }
-            } else {
-                bg
-            })
-        })
+) -> Build<SkiaLayout> {
+    let hit = button(name, run).accessibility_is_pressed(Some(selected));
+    stack().spacing(0).children((
+        action(
+            hit,
+            name,
+            symbol,
+            if selected { ACCENT } else { MUTED },
+            tiny,
+        )
+        .fill_x(),
+        SkiaLayer::new()
+            .fill_x()
+            .height_request(3)
+            .background_color(if selected { ACCENT } else { Color::TRANSPARENT }),
+    ))
 }
+
 fn start(a: &State) -> Build<SkiaLayout> {
     let compact = a.narrow || a.short;
-    let mut form: Vec<Detached> = vec![
-        pair(
-            tab("Crawl website", !a.importing, |a, cx| {
+    let tabs = SkiaGrid::new()
+        .column_definitions(if a.narrow { "*,*" } else { "146,144,*" })
+        .column_spacing(6)
+        .fill_x()
+        .children((
+            tab("Crawl website", "globe", !a.importing, a.tiny, |a, cx| {
                 a.importing = false;
                 a.message.clear();
                 a.refresh(cx)
             }),
-            tab("Import URLs", a.importing, |a, cx| {
+            tab("Import URLs", "upload", a.importing, a.tiny, |a, cx| {
                 a.importing = true;
                 a.message.clear();
                 a.refresh(cx)
-            }),
-        )
-        .into(),
+            })
+            .column(1),
+        ));
+    let mut form: Vec<Detached> = vec![
+        stack()
+            .spacing(0)
+            .children((
+                tabs,
+                SkiaLayer::new()
+                    .height_request(1)
+                    .fill_x()
+                    .background_color(EDGE),
+            ))
+            .into(),
     ];
-    let go = main_button("Generate sitemap", generate);
+    let go = action(
+        main_button("Generate sitemap", generate),
+        "Generate sitemap",
+        "arrow",
+        PAPER,
+        false,
+    );
     if a.importing {
         form.push(
             field(
@@ -337,15 +513,25 @@ fn start(a: &State) -> Build<SkiaLayout> {
             .into(),
         );
         form.push(
-            button("Choose XML or TXT file", |_, _| send(json!(["file"])))
-                .fill_x()
-                .into(),
+            action(
+                button("Choose XML or TXT file", |_, _| send(json!(["file"]))),
+                "Choose XML or TXT file",
+                "upload",
+                ACCENT,
+                a.tiny,
+            )
+            .fill_x()
+            .into(),
         );
         form.push(go.fill_x().into());
     } else {
         let url = field("Website URL", "https://example.com", &a.url)
             .on_text_changed(|_, a: &mut State, _, s| a.url = s.into())
             .on_text_submitted(|_, a: &mut State, cx, _| generate(a, cx));
+        let url = SkiaLayer::new().height_request(56).fill_x().children((
+            url.height_request(56).padding((46, 14, 12, 14)),
+            icon("link", MUTED, 21).margin((15, 0, 0, 0)),
+        ));
         if a.narrow {
             form.push(url.into());
             form.push(go.fill_x().into())
@@ -369,27 +555,30 @@ fn start(a: &State) -> Build<SkiaLayout> {
                 .into(),
         )
     }
-    let demo = button("Try demo", demo);
+    let demo = action(button("Try demo", demo), "Try demo", "play", ACCENT, a.tiny)
+        .width_request(if a.tiny { 94 } else { 112 });
     if a.importing {
-        form.push(demo.into())
+        form.push(demo.horizontal_options(LayoutOptions::End).into())
     } else {
+        let name = if a.settings {
+            "Hide settings"
+        } else {
+            "Crawl settings"
+        };
+        let settings = button(name, |a, cx| {
+            a.settings = !a.settings;
+            a.refresh(cx)
+        })
+        .accessibility_is_pressed(Some(a.settings));
         form.push(
-            pair(
-                button(
-                    if a.settings {
-                        "Hide settings"
-                    } else {
-                        "Crawl settings"
-                    },
-                    |a, cx| {
-                        a.settings = !a.settings;
-                        a.refresh(cx)
-                    },
-                )
-                .accessibility_is_pressed(Some(a.settings)),
-                demo,
-            )
-            .into(),
+            SkiaGrid::new()
+                .fill_x()
+                .column_definitions(if a.tiny { "140,*,94" } else { "164,*,112" })
+                .children((
+                    action(settings, name, "sliders", MUTED, a.tiny).fill_x(),
+                    demo.column(2),
+                ))
+                .into(),
         );
         if a.settings {
             let limit = stack().spacing(4).children((
@@ -438,13 +627,21 @@ fn start(a: &State) -> Build<SkiaLayout> {
         items.push(
             Build::new(SitemapArt::new())
                 .width_request(if a.tiny {
-                    270
+                    282
                 } else if a.narrow {
-                    300
+                    335
+                } else if a.wide {
+                    760
                 } else {
-                    440
+                    540
                 })
-                .height_request(if a.narrow { 126 } else { 174 })
+                .height_request(if a.tiny {
+                    106
+                } else if a.narrow {
+                    138
+                } else {
+                    194
+                })
                 .horizontal_options(LayoutOptions::Center)
                 .use_cache(CacheType::Image)
                 .on_hovered(|me, _: &mut State, _, over| {
@@ -457,13 +654,17 @@ fn start(a: &State) -> Build<SkiaLayout> {
         );
     }
     items.push(
-        centered(heading("XML Sitemap Generator").font_size(if a.tiny {
-            22
-        } else if compact {
-            27
-        } else {
-            43
-        }))
+        centered(
+            heading("XML Sitemap Generator")
+                .character_spacing(if compact { 0.6 } else { 0.05 })
+                .font_size(if a.tiny {
+                    22
+                } else if compact {
+                    27
+                } else {
+                    50
+                }),
+        )
         .into(),
     );
     if !a.short && !a.settings {
@@ -476,25 +677,36 @@ fn start(a: &State) -> Build<SkiaLayout> {
             .into(),
         )
     }
+    let pad = if a.narrow { 14 } else { 28 };
     items.push(
         panel(
-            stack().spacing(14).children(form),
-            if a.narrow { 14 } else { 24 },
+            stack()
+                .spacing(if a.narrow { 12 } else { 18 })
+                .children(form),
+            pad,
         )
+        .padding((pad, 12, pad, 12))
+        .corner_radius(21)
+        .shadows(vec![
+            SkiaShadow::new(Color::new(0xff213d79))
+                .y(9.)
+                .blur(22.)
+                .opacity(0.09),
+        ])
         .into(),
     );
-    items.push(
-        centered(
-            ink(if cfg!(target_os = "emscripten") || prerender() {
-                "Runs in your browser  ·  No sign-up  ·  Free forever"
-            } else {
-                "Local preview  ·  Platform services available in web build"
-            })
-            .font_size(13)
-            .text_color(MUTED),
-        )
-        .into(),
-    );
+    if cfg!(target_os = "emscripten") || prerender() {
+        items.push(benefits(a.narrow).into());
+    } else {
+        items.push(
+            centered(
+                ink("Local preview  ·  Platform services available in web build")
+                    .font_size(13)
+                    .text_color(MUTED),
+            )
+            .into(),
+        );
+    }
     if prerender() {
         items.push(heading("How it works").into());
         for line in HELP {
@@ -502,7 +714,13 @@ fn start(a: &State) -> Build<SkiaLayout> {
         }
     }
     stack()
-        .spacing(if compact { 13 } else { 21 })
+        .spacing(if a.tiny {
+            10
+        } else if compact {
+            13
+        } else {
+            21
+        })
         .children(items)
 }
 fn generate(a: &mut State, cx: &mut Cx) {
@@ -561,14 +779,35 @@ fn page(a: &mut State) -> Build<SkiaScroll> {
         start(a)
     };
     let gutter = if a.narrow { 12 } else { 26 };
+    let home = a.screen.is_empty() && a.overlay.is_empty();
+    let content = if home && a.wide {
+        content
+            .width_request(784)
+            .horizontal_options(LayoutOptions::Center)
+    } else {
+        content
+    };
     let body = stack()
-        .width_request(if a.wide && a.screen == "result" {
+        .width_request(if home && a.wide {
+            1132
+        } else if a.wide && a.screen == "result" {
             1080
         } else {
             836
         })
         .horizontal_options(LayoutOptions::Center)
-        .padding((gutter, if a.short { 6 } else { 16 }, gutter, 32))
+        .padding((
+            gutter,
+            if a.short {
+                6
+            } else if a.wide {
+                24
+            } else {
+                16
+            },
+            gutter,
+            32,
+        ))
         .spacing(if a.short {
             10
         } else if a.tall
@@ -999,48 +1238,60 @@ fn results(a: &mut State) -> Build<SkiaLayout> {
         controls.push(ink(&a.note).fill_x().font_size(14).text_color(MUTED).into())
     }
     controls.push(
-        pair(
-            button("Start over", |a, cx| {
-                a.data = Map::default();
-                a.screen.clear();
-                a.cards.clear();
-                a.message.clear();
-                a.main.clear();
-                a.refresh(cx)
-            })
-            .responds_to_gestures(!a.scanning),
-            button(
-                if a.txt { "Format: TXT" } else { "Format: XML" },
-                |a, cx| {
-                    a.txt = !a.txt;
-                    a.refresh(cx)
-                },
-            )
-            .accessibility_hint("Switch XML and plain text"),
-        )
-        .into(),
+        SkiaGrid::new()
+            .column_definitions("*,*")
+            .column_spacing(8)
+            .fill_x()
+            .children((
+                action(
+                    button("Start over", |a, cx| {
+                        a.data = Map::default();
+                        a.screen.clear();
+                        a.cards.clear();
+                        a.message.clear();
+                        a.main.clear();
+                        a.refresh(cx)
+                    })
+                    .responds_to_gestures(!a.scanning),
+                    "Start over",
+                    "again",
+                    ACCENT,
+                    a.narrow,
+                )
+                .fill_x(),
+                button(
+                    if a.txt { "Format: TXT" } else { "Format: XML" },
+                    |a, cx| {
+                        a.txt = !a.txt;
+                        a.refresh(cx)
+                    },
+                )
+                .accessibility_hint("Switch XML and plain text")
+                .fill_x()
+                .column(1),
+            ))
+            .into(),
     );
     let preview = button("Preview", |a, cx| a.open("preview", cx))
         .observe(|me, a: &State| me.set_responds_to_gestures(!a.data.selected.is_empty()));
-    let download = main_button(
-        if !cfg!(target_os = "emscripten") {
-            "Copy export"
-        } else if a.txt {
-            "Download TXT"
+    let download_title = if !cfg!(target_os = "emscripten") {
+        "Copy export"
+    } else if a.txt {
+        "Download TXT"
+    } else {
+        "Download XML"
+    };
+    let download = main_button(download_title, |a, cx| {
+        let text = a.data.export(!a.txt);
+        if cfg!(target_os = "emscripten") {
+            send(json!(["download", text, if a.txt { "txt" } else { "xml" }]))
         } else {
-            "Download XML"
-        },
-        |a, cx| {
-            let text = a.data.export(!a.txt);
-            if cfg!(target_os = "emscripten") {
-                send(json!(["download", text, if a.txt { "txt" } else { "xml" }]))
-            } else {
-                cx.set_clipboard(text);
-                a.checks = "Copied to clipboard".into()
-            }
-        },
-    )
+            cx.set_clipboard(text);
+            a.checks = "Copied to clipboard".into()
+        }
+    })
     .observe(|me, a: &State| me.set_responds_to_gestures(!a.data.selected.is_empty()));
+    let download = action(download, download_title, "download", PAPER, false);
     if a.tiny {
         controls.push(preview.fill_x().into());
         controls.push(download.fill_x().into())
