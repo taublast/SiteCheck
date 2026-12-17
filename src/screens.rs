@@ -978,7 +978,7 @@ fn social(a: &State, url: &str, large: bool, detail: bool) -> Build<SkiaLayout> 
                 .aspect(if detail {
                     TransformAspect::AspectFit
                 } else {
-                    TransformAspect::AspectFill
+                    TransformAspect::AspectCover
                 })
                 .background_color(LIGHT)
                 .accessibility_label(
