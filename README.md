@@ -63,3 +63,7 @@ The build also runs the app once without a window to write the page's text, `rob
 ## Built with
 
 [DrawnUI for Rust](https://drawnui.net/articles/rust/): the whole interface is drawn with Skia, from one Rust codebase for the browser and the desktop.
+
+## Hire Me
+
+Need an app like this? Building cross-platform apps for desktop, mobile and web. **[Contact](https://taublast.github.io/about/)**
