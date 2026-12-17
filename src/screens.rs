@@ -246,7 +246,6 @@ fn nav(a: &State) -> Build<SkiaLayout> {
     let brand = SkiaRow::new()
         .spacing(10)
         .vertical_options(LayoutOptions::Center)
-        .use_cache(CacheType::Operations)
         .children((
             logo,
             strong(if a.narrow {
@@ -309,6 +308,7 @@ fn nav(a: &State) -> Build<SkiaLayout> {
         })
         .fill_x()
         .column_spacing(6)
+        .use_cache(CacheType::Image)
         .children(children)
 }
 // Original Maplet line art. Keep icons decorative so controls retain their names.
@@ -659,7 +659,8 @@ fn start(a: &State) -> Build<SkiaLayout> {
                 .into(),
         );
     }
-    items.push(
+    let mut intro: Vec<Detached> = vec![];
+    intro.push(
         centered(
             heading("Sitemaps & Social Previews")
                 .character_spacing(if compact { 0.6 } else { 0.05 })
@@ -674,7 +675,7 @@ fn start(a: &State) -> Build<SkiaLayout> {
         .into(),
     );
     if !a.settings {
-        items.push(
+        intro.push(
             centered(
                 ink("Check Open Graph and X cards, see page text before JavaScript runs, and download XML sitemaps.")
                     .text_color(MUTED)
@@ -683,6 +684,20 @@ fn start(a: &State) -> Build<SkiaLayout> {
             .into(),
         )
     }
+    let gap = if a.tiny {
+        10
+    } else if compact {
+        13
+    } else {
+        21
+    };
+    items.push(
+        stack()
+            .spacing(gap)
+            .children(intro)
+            .use_cache(CacheType::Image)
+            .into(),
+    );
     let pad = if a.narrow { 14 } else { 28 };
     items.push(
         panel(
@@ -691,6 +706,8 @@ fn start(a: &State) -> Build<SkiaLayout> {
                 .children(form),
             pad,
         )
+        // Keep shadow and inactive controls when only editor or cursor changes.
+        .use_cache(CacheType::ImageComposite)
         .padding((pad, 12, pad, 12))
         .corner_radius(21)
         .shadows(vec![
@@ -702,7 +719,7 @@ fn start(a: &State) -> Build<SkiaLayout> {
         .into(),
     );
     if cfg!(target_os = "emscripten") || prerender() {
-        items.push(benefits(a.narrow).into());
+        items.push(benefits(a.narrow).use_cache(CacheType::Image).into());
     } else {
         items.push(
             centered(
@@ -716,15 +733,7 @@ fn start(a: &State) -> Build<SkiaLayout> {
     if prerender() {
         append_guide(&mut items);
     }
-    stack()
-        .spacing(if a.tiny {
-            10
-        } else if compact {
-            13
-        } else {
-            21
-        })
-        .children(items)
+    stack().spacing(gap).children(items)
 }
 fn generate(a: &mut State, cx: &mut Cx) {
     if a.importing {
@@ -1062,10 +1071,13 @@ fn social(a: &State, url: &str, large: bool, detail: bool) -> Build<SkiaLayout> 
             ))
     }
 }
+fn hero_card(a: &State, url: &str) -> Build<SkiaShape> {
+    panel(social(a, url, true, false), 12).use_cache(CacheType::Image)
+}
 fn hero(a: &mut State) -> Build<SkiaLayout> {
     let mut view = stack().assign(&mut a.hero);
     if !a.main.is_empty() {
-        view = view.children(panel(social(a, &a.main, true, false), 12))
+        view = view.children(hero_card(a, &a.main))
     }
     view
 }
@@ -1087,9 +1099,13 @@ fn visible(a: &State) -> Vec<usize> {
         .collect()
 }
 fn update_list(a: &mut State, cx: &mut Cx) {
+    replace_rows(a, cx, visible(a))
+}
+
+fn replace_rows(a: &mut State, cx: &mut Cx, matches: Vec<usize>) {
     let id = a.list;
     cx.clear_children(id);
-    cx.add_child(id, rows(a));
+    cx.add_child(id, rows(a, matches));
 }
 fn card_body(a: &State, i: usize) -> Build<SkiaLayout> {
     let url = &a.data.pages[i].0;
@@ -1117,9 +1133,9 @@ fn card_body(a: &State, i: usize) -> Build<SkiaLayout> {
         .spacing(7)
         .children((social(a, url, false, false), actions))
 }
-fn rows(a: &mut State) -> Build<SkiaLayout> {
-    let matches = visible(a);
-    a.shown = matches.clone();
+fn rows(a: &mut State, matches: Vec<usize>) -> Build<SkiaLayout> {
+    a.shown = matches;
+    let matches = &a.shown;
     a.slots.clear();
     let mut entries: Vec<Detached> = vec![];
     if matches.is_empty() {
@@ -1179,8 +1195,9 @@ fn rows(a: &mut State) -> Build<SkiaLayout> {
             controls.push(slot.into());
         }
         entries.push(
+            // Cache visible cards individually. Keep long scroll content uncached.
             panel(stack().spacing(7).children(controls), 12)
-                .use_cache(CacheType::Operations)
+                .use_cache(CacheType::Image)
                 .into(),
         );
     }
@@ -1340,14 +1357,21 @@ fn results(a: &mut State) -> Build<SkiaLayout> {
             })
             .into(),
     );
-    let tools = panel(stack().spacing(9).children(controls), 14);
-    let listing = rows(a);
+    let tools =
+        panel(stack().spacing(9).children(controls), 14).use_cache(CacheType::ImageComposite);
+    let listing = rows(a, visible(a));
     let list = stack().assign(&mut a.list).children(listing);
     let filter = field("Filter URLs", "Filter URLs", &a.filter).on_text_changed(
         |_, a: &mut State, cx, s| {
-            a.filter = s.into();
-            a.offset = 0;
-            update_list(a, cx)
+            if a.filter != s {
+                a.filter = s.into();
+                let previous_offset = std::mem::take(&mut a.offset);
+                let matches = visible(a);
+                // Preserve mounted controls and image caches while filter still matches same URLs.
+                if matches != a.shown || previous_offset != 0 {
+                    replace_rows(a, cx, matches)
+                }
+            }
         },
     );
     let column = stack().children((filter, list));
@@ -1603,7 +1627,7 @@ impl State {
                 }
                 if self.main == url {
                     cx.clear_children(self.hero);
-                    cx.add_child(self.hero, panel(social(self, &url, true, false), 12));
+                    cx.add_child(self.hero, hero_card(self, &url));
                 }
                 if v[0] == "card" {
                     // Preserve other cards, scroll position, filter focus and selection.
