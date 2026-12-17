@@ -6,8 +6,11 @@
 
 <p align="center">
   Free sitemap generator, link preview checker and crawler text viewer that runs in your browser.<br>
-  Built with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.<br>
-  <a href="https://sitecheck.drawnui.net"><b>Open SiteCheck</b></a>
+  Built with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.
+</p>
+
+<p align="center">
+  <a href="https://sitecheck.drawnui.net"><img src="docs/open-sitecheck.png" width="274" alt="Open SiteCheck"></a>
 </p>
 
 ---
