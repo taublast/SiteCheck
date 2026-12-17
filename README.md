@@ -6,6 +6,7 @@
 
 <p align="center">
   Free sitemap generator, link preview checker and crawler text viewer that runs in your browser.<br>
+  Built with <a href="https://github.com/DrawnUi/DrawnUi.Rust">DrawnUI for Rust</a>.<br>
   <a href="https://sitecheck.drawnui.net"><b>Open SiteCheck</b></a>
 </p>
 
@@ -59,10 +60,6 @@ The build also runs the app once without a window to write the page's text, `rob
 - `cargo test`: layout checks.
 - `cargo run`: desktop preview with sample data.
 - `node test.cjs`: browser checks (needs Playwright and Chrome).
-
-## Built with
-
-[DrawnUI for Rust](https://drawnui.net/articles/rust/): the whole interface is drawn with Skia, from one Rust codebase for the browser and the desktop.
 
 ## Hire Me
 
