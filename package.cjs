@@ -8,6 +8,11 @@ for(const file of ['sitecheck.js','sitecheck.wasm'])fs.copyFileSync(path.join(me
 fs.copyFileSync(path.join(path.dirname(engine.manifest_path),'web','drawnui_host.js'),'dist/drawnui_host.js')
 fs.copyFileSync('assets/OpenSans-LICENSE.txt','dist/OpenSans-LICENSE.txt')
 fs.copyFileSync('DrawnUI-LICENSE.txt','dist/DrawnUI-LICENSE.txt')
+// Search engines: the desktop build writes the page's text into dist/index.html, plus robots.txt (crawlers
+// skip the wasm) and sitemap.xml. Needs cargo build --release for the host first.
+const exe=path.join(metadata.target_directory,'release','sitecheck'+(process.platform==='win32'?'.exe':''))
+execFileSync(exe,[],{stdio:'inherit',env:{...process.env,DRAWNUI_PRERENDER:path.resolve('dist'),DRAWNUI_SITE_URL:process.env.SITECHECK_URL||'https://sitecheck.drawnui.net/'}})
+fs.rmSync('dist/index.template.html',{force:true})
 const read=(file,encoding='utf8')=>fs.readFileSync('dist/'+file,encoding)
 const html=read('index.html')
  .replace('<link rel="stylesheet" href="style.css">',()=>'<style>'+read('style.css')+'</style>')

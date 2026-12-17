@@ -265,5 +265,5 @@ DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi,
   }
  }
 })
-.then(h=>{host=h;document.getElementById('boot').remove()})
-.catch(e=>{document.getElementById('boot').textContent='Could not start DrawnUI SiteCheck.';console.error(e)})
+.then(h=>{host=h;const b=document.getElementById('boot');b.classList.add('out');setTimeout(()=>b.remove(),300)})
+.catch(e=>{document.querySelector('#boot span').textContent='Could not start DrawnUI SiteCheck.';document.querySelector('#boot i').remove();console.error(e)})

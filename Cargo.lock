@@ -726,9 +726,9 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drawnui"
-version = "1.8.5"
+version = "1.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98d2c597dc255cd62ae3894c48af3a15b0c7d66c5fb6b7b646a5b689355945cb"
+checksum = "9464f22d87855d96801ba2ed0442cf0600b88be63a12ed7eab969aa45814d835"
 dependencies = [
  "accesskit",
  "accesskit_winit",

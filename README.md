@@ -16,6 +16,10 @@ Free browser sitemap generator. Open SiteCheck.html directly for offline import,
 
 Requires recent Rust (tested with 1.100.1), Node 22 and Emscripten 6 on PATH. Install wasm32-unknown-emscripten with rustup. From project root in PowerShell with emsdk_env.ps1 loaded, run ./build.ps1. First build downloads crates and prebuilt Skia. package.cjs copies matching DrawnUI host script and assembles dist and standalone SiteCheck.html.
 
+## Search engines and link previews
+
+build.ps1 also builds the desktop app and runs it once headless (DRAWNUI_PRERENDER): it writes the page's text, including How it works, into dist/index.html under the canvas, plus robots.txt (crawlers skip the .wasm) and sitemap.xml. The text is replaced by the live app on first frame. Site address defaults to https://sitecheck.drawnui.net/; set SITECHECK_URL to build for another one. Title, description and link preview tags live in web/index.html, preview picture in web/og.png (1200 x 630). After publishing, check with Search Console URL Inspection (Test live URL), Rich Results Test and a share preview checker such as opengraph.xyz.
+
 ## Shared DrawnUI interface
 
 Rust owns all visible application controls and layouts in src/screens.rs. Web host supplies canvas, native file picker, accessibility bridge, HTTP, HTML/XML parsing, storage and downloads. WebKit uses CPU presentation for reliable resize. Other browsers and native hosts request accelerated rendering.

@@ -241,7 +241,7 @@ fn nav(a: &State) -> Build<SkiaLayout> {
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::PRESENTATION);
     let brand = SkiaRow::new()
-        .spacing(7)
+        .spacing(10)
         .vertical_options(LayoutOptions::Center)
         .use_cache(CacheType::Operations)
         .children((
@@ -485,7 +485,7 @@ fn start(a: &State) -> Build<SkiaLayout> {
     );
     items.push(
         centered(
-            ink(if cfg!(target_os = "emscripten") {
+            ink(if cfg!(target_os = "emscripten") || prerender() {
                 "Runs in your browser  ·  No sign-up  ·  Free forever"
             } else {
                 "Local preview  ·  Platform services available in web build"
@@ -495,6 +495,12 @@ fn start(a: &State) -> Build<SkiaLayout> {
         )
         .into(),
     );
+    if prerender() {
+        items.push(heading("How it works").into());
+        for line in HELP {
+            items.push(ink(line).fill_x().into());
+        }
+    }
     stack()
         .spacing(if compact { 13 } else { 21 })
         .children(items)
@@ -1124,18 +1130,24 @@ fn results(a: &mut State) -> Build<SkiaLayout> {
     };
     stack().children((hero(a), content))
 }
+const HELP: [&str; 5] = [
+    "Enter website URL. Only scan sites you own or have permission to inspect.",
+    "DrawnUI SiteCheck checks robots.txt and follows same-origin HTML links. Redirects and JavaScript-generated links are skipped. Cross-origin requests require CORS permission.",
+    "If access is blocked, import sitemap XML or paste URLs. Imported lists stay offline until you request social checks.",
+    "Preview cards use Open Graph, X / Twitter and HTML fallback fields. External image hosts may receive requests, including on history restore.",
+    "Review selected URLs and download XML or plain text. Publish sitemap.xml at site root. Recent results stay on this device until cleared or evicted.",
+];
+/// The desktop build writing the web page's text for search engines (DRAWNUI_PRERENDER): it shows
+/// what the web build shows, plus the "How it works" text that the web page opens on request.
+fn prerender() -> bool {
+    std::env::var_os("DRAWNUI_PRERENDER").is_some()
+}
 fn overlay(a: &State) -> Build<SkiaLayout> {
     let mut pieces: Vec<Detached> = vec![];
     match a.overlay.as_str() {
         "help" => {
             pieces.push(heading("How it works").into());
-            for line in [
-                "Enter website URL. Only scan sites you own or have permission to inspect.",
-                "DrawnUI SiteCheck checks robots.txt and follows same-origin HTML links. Redirects and JavaScript-generated links are skipped. Cross-origin requests require CORS permission.",
-                "If access is blocked, import sitemap XML or paste URLs. Imported lists stay offline until you request social checks.",
-                "Preview cards use Open Graph, X / Twitter and HTML fallback fields. External image hosts may receive requests, including on history restore.",
-                "Review selected URLs and download XML or plain text. Publish sitemap.xml at site root. Recent results stay on this device until cleared or evicted.",
-            ] {
+            for line in HELP {
                 pieces.push(ink(line).fill_x().into())
             }
         }

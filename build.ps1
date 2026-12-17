@@ -10,6 +10,9 @@ try {
     $env:CXXFLAGS_wasm32_unknown_emscripten = '-fwasm-exceptions'
     cargo build --locked --release --target wasm32-unknown-emscripten
     if ($LASTEXITCODE) { throw "WASM build failed" }
+    # Desktop build: writes the page's text for search engines (package.cjs runs it).
+    cargo build --locked --release
+    if ($LASTEXITCODE) { throw "Desktop build failed" }
     node package.cjs
     if ($LASTEXITCODE) { throw "Packaging failed" }
 } finally {
