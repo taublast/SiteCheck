@@ -876,20 +876,7 @@ fn page(a: &mut State) -> Build<SkiaLayout> {
         )
     }
 }
-#[cfg(target_os = "emscripten")]
-thread_local! { static CPU_PRESENTATION:std::cell::Cell<bool>=const{std::cell::Cell::new(false)}; }
-
-#[cfg(target_os = "emscripten")]
-#[unsafe(no_mangle)]
-pub extern "C" fn sitecheck_cpu_presentation() {
-    CPU_PRESENTATION.set(true);
-}
-
 fn rendering() -> drawnui::RenderingModeType {
-    #[cfg(target_os = "emscripten")]
-    if CPU_PRESENTATION.get() {
-        return drawnui::RenderingModeType::Default;
-    }
     drawnui::RenderingModeType::Accelerated
 }
 

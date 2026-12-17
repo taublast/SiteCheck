@@ -345,13 +345,7 @@ async function execute([action,arg,...options]){
  }catch(e){emit('error',e instanceof TypeError?'Cannot read site. Check URL and CORS permissions or import URLs.':e.message)}
 }
 window.sitecheckDispatch=()=>{for(const command of rust('commands'))execute(command)}
-DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi,
- // WebKit can lose WebGL canvas contents after viewport changes.
- configure(module){
-  if(navigator.vendor==='Apple Computer, Inc.' || /iPhone|iPad|iPod/.test(navigator.userAgent)){
-   module._sitecheck_cpu_presentation()
-  }
- }
+DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi
 })
 .then(h=>{host=h;const b=document.getElementById('boot');b.classList.add('out');setTimeout(()=>b.remove(),300)})
 .catch(e=>{document.querySelector('#boot span').textContent='Could not start DrawnUI SiteCheck.';document.querySelector('#boot i').remove();console.error(e)})
