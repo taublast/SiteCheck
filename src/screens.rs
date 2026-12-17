@@ -1402,7 +1402,7 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                 pieces.push(ink(line).fill_x().into())
             }
             pieces.push(
-                SkiaLabel::new("Build with DrawnUI")
+                SkiaLabel::new("Built with DrawnUI")
                     .font_size(15)
                     .font_family("Bold")
                     .text_color(ACCENT)
