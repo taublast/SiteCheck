@@ -1401,6 +1401,21 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
             for line in HELP {
                 pieces.push(ink(line).fill_x().into())
             }
+            pieces.push(
+                SkiaLabel::new("Build with DrawnUI")
+                    .font_size(15)
+                    .font_family("Bold")
+                    .text_color(ACCENT)
+                    .padding((8, 10))
+                    .horizontal_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::LINK)
+                    .accessibility_hint("Opens drawnui.net")
+                    .on_hovered(|me, _: &mut State, _, on| {
+                        me.set_text_color(if on { Color::new(0xff193cb5) } else { ACCENT })
+                    })
+                    .on_tapped(|_, _: &mut State, cx| cx.open_url("https://drawnui.net"))
+                    .into(),
+            );
         }
         "preview" => {
             pieces.push(heading(if a.txt { "sitemap.txt" } else { "sitemap.xml" }).into());
