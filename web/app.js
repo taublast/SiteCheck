@@ -213,7 +213,7 @@ async function fetchText(url,delay){
  try{
   await inspect([url],delay,task.signal,true)
  }catch(e){
-  if(!task.signal.aborted)emit('text',url,{error:e instanceof TypeError?'Check URL and CORS permissions.':e.message})
+  if(!task.signal.aborted)emit('text',url,{error:e instanceof TypeError?'Check URL.':e.message})
  }
 }
 
@@ -259,6 +259,7 @@ async function crawl(seed,signal,max,depth,delay,keep,modified){
  try{duplicate=!!canonical&&normalize(canonical,base,keep).href!==url}catch{}
  if(!duplicate&&!directives.some(x=>['none','noindex'].includes(x)))rows.push([url,modified?date(r.headers.get('last-modified')):''])
  else {meta.excluded=true;skipped++}
+ emit('found',url,{title:meta.title,excluded:!!meta.excluded})
  if(level>=depth||directives.some(x=>['none','nofollow'].includes(x)))continue
  const links=[]
  for(const a of doc.querySelectorAll('a[href],area[href]')){
@@ -386,7 +387,7 @@ async function execute([action,arg,...options]){
  const task=controller=new AbortController()
  let status='Checks complete'
  try{await inspect(arg,options[0],task.signal)}
- catch(e){status=task.signal.aborted?'Stopped':e instanceof TypeError?'Check URL and CORS permissions.':e.message}
+ catch(e){status=task.signal.aborted?'Stopped':e instanceof TypeError?'Check URL.':e.message}
  if(controller!==task)return
  controller=null
  if(activeRecord){activeRecord.cards=[...cards];activeRecord.mainURL=cards.keys().next().value||'';save(activeRecord)}
@@ -406,10 +407,12 @@ async function execute([action,arg,...options]){
  }finally{controller=null}
  }
  }
- }catch(e){emit('error',e instanceof TypeError?'Cannot read site. Check URL and CORS permissions or import URLs.':e.message)}
+ }catch(e){emit('error',e instanceof TypeError?'Cannot read site. Check URL or import URLs.':e.message)}
 }
 window.sitecheckDispatch=()=>{for(const command of rust('commands'))execute(command)}
-DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi
+DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi,
+ // Share pictures come from other sites, most without CORS headers: read them through SiteCheck's worker.
+ resolveAsset:u=>/^https?:/i.test(u)&&location.origin==='https://sitecheck.drawnui.net'&&new URL(u).origin!==location.origin?'/fetch?url='+encodeURIComponent(u):undefined
 })
 .then(h=>{host=h;const b=document.getElementById('boot');b.classList.add('out');setTimeout(()=>b.remove(),300)})
 .catch(e=>{document.querySelector('#boot span').textContent='Could not start DrawnUI SiteCheck.';document.querySelector('#boot i').remove();console.error(e)})

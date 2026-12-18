@@ -37,7 +37,7 @@ Scan only sites you own or have permission to check.
 
 ## Good to know
 
-- **Same site only.** Browsers let a page read another website only when that site allows it (CORS). For sites that don't, host SiteCheck on your own site (see below) or import a URL list.
+- **Any public site.** SiteCheck reads public websites and follows their redirects.
 - **Polite by default.** One request at a time, two seconds apart, without cookies. Up to 500 pages and ten link levels by default, 10,000 at most. Stops if the server answers 429 or 503.
 - **Robots rules respected.** `robots.txt`, crawl-delay, `noindex`, `nofollow` and canonical links.
 - **First HTML only.** Scripts never run, so links that only JavaScript creates are not followed. This is also what Crawler text shows: the page as robots first see it.
@@ -45,7 +45,7 @@ Scan only sites you own or have permission to check.
 
 ## Host it on your own site
 
-Copy the contents of `dist` into any folder of your website and serve `.wasm` files as `application/wasm`. SiteCheck can then crawl that site directly. `SiteCheck.html` is a single-file version that also works opened from disk, for importing and exporting lists.
+Copy the contents of `dist` into any folder of your website and serve `.wasm` files as `application/wasm`. `SiteCheck.html` is a single-file version that also works opened from disk, for importing and exporting lists.
 
 ## Build
 

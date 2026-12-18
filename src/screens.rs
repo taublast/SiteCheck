@@ -78,6 +78,8 @@ pub struct State {
     report: Value,
     excluded: Vec<String>,
     text_page: usize,
+    found: Vec<(String, String, bool)>,
+    found_list: Handle<SkiaLayout>,
 }
 fn ink(s: impl Into<String>) -> Build<SkiaLabel> {
     SkiaLabel::new(s)
@@ -751,6 +753,7 @@ fn generate(a: &mut State, cx: &mut Cx) {
     a.main = a.url.clone();
     a.cards.clear();
     a.progress = "Checking robots.txt…".into();
+    a.found.clear();
     a.screen = "progress".into();
     a.refresh(cx);
     send(json!([
@@ -1074,7 +1077,25 @@ fn progress(a: &mut State) -> Build<SkiaLayout> {
         heading("Crawling website"),
         live().observe(|me, a: &State| me.set_text(a.progress.clone())),
         button("Stop crawl", |_, _| send(json!(["stop"]))).fill_x(),
+        stack()
+            .spacing(8)
+            .assign(&mut a.found_list)
+            .accessibility_role(Aria::LIST)
+            .accessibility_label("Pages checked so far")
+            .children(a.found.iter().rev().map(found_row).collect::<Vec<_>>()),
     ))
+}
+// One checked page while the crawl runs, newest on top: title, address, and whether it goes in.
+fn found_row((url, title, excluded): &(String, String, bool)) -> Build<SkiaLayout> {
+    let status = if *excluded { "Excluded" } else { "Included" };
+    stack()
+        .spacing(2)
+        .accessibility_role(Aria::LIST_ITEM)
+        .accessibility_label(format!("{title}, {url}, {status}"))
+        .children((
+            strong(if title.is_empty() { url.clone() } else { title.clone() }).max_lines(1),
+            ink(format!("{status} · {url}")).font_size(13).text_color(MUTED).max_lines(1),
+        ))
 }
 fn visible(a: &State) -> Vec<usize> {
     let q = a.filter.to_lowercase();
@@ -1382,7 +1403,7 @@ const GUIDE: [&str; 5] = [
     "5. Choose New scan to check another site. Choose History on home screen to reopen saved results.",
 ];
 const HELP: [&str; 4] = [
-    "SiteCheck checks robots.txt and follows same-origin HTML links. Redirects and JavaScript-generated links are skipped. Cross-origin requests require CORS permission.",
+    "SiteCheck checks robots.txt, follows same-origin HTML links and follows redirects. JavaScript-generated links are skipped.",
     "Social previews use Open Graph, X and HTML fallback fields. External image hosts may receive requests, including on history restore.",
     "Search engines may render JavaScript and decide what to index. Crawler text only shows initial HTML.",
     "Recent results stay on this device until cleared or evicted. Page text stays in memory during current scan.",
@@ -1595,6 +1616,14 @@ impl State {
             }
             "progress" => {
                 self.progress = format!("{}\n{}", arg(), v[2].as_str().unwrap_or(""));
+                return;
+            }
+            "found" => {
+                let row = (arg(), v[2]["title"].as_str().unwrap_or("").to_owned(), v[2]["excluded"] == true);
+                if self.screen == "progress" && self.overlay.is_empty() {
+                    cx.insert_child(self.found_list, 0, found_row(&row));
+                }
+                self.found.push(row);
                 return;
             }
             "card" | "checked" if !self.scanning => return,
