@@ -1,0 +1,11 @@
+name = "sitecheck-fetch"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+workers_dev = false
+routes = [{ pattern = "sitecheck.drawnui.net/fetch*", zone_name = "drawnui.net" }]
+
+# 120 page reads a minute per visitor IP.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }

@@ -70,7 +70,15 @@ function policy(text){
  return {delay,allowed:u=>rules.find(([p])=>match(p,u.pathname+u.search))?.[1]??true}
 }
 async function request(url,signal){
- const r=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])})
+ const options={credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])}
+ let r
+ try{r=await fetch(url,options)}
+ catch(e){
+ // Sites without CORS headers are read through SiteCheck's own worker (worker/worker.js).
+ if(signal.aborted||!(e instanceof TypeError))throw e
+ r=await fetch('https://sitecheck.drawnui.net/fetch?url='+encodeURIComponent(url),options).catch(()=>{throw e})
+ if(r.headers.has('X-Proxy-Error')&&r.status!==429)throw Error(await r.text())
+ }
  if(r.status===429||r.status===503)throw Error('Site requested a pause (HTTP '+r.status+'). Try again later.')
  return r
 }
@@ -78,7 +86,7 @@ async function read(r){
  const reader=r.body.getReader(),decoder=new TextDecoder();let out='',size=0
  while(true){
  const {done,value}=await reader.read();if(done)return out+decoder.decode()
- size+=value.length;if(size>5000000){await reader.cancel();throw Error('Response exceeds 5 MB.')}
+ size+=value.length;if(size>15000000){await reader.cancel();throw Error('Response exceeds 15 MB.')}
  out+=decoder.decode(value,{stream:true})
  }
 }
