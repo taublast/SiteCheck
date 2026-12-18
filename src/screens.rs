@@ -1,6 +1,6 @@
 use super::*;
 use drawnui::{Detached, PopupId, PopupWindowOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 const BG: Color = Color::new(0xfff8faff);
 const PAPER: Color = Color::WHITE;
 const NAVY: Color = Color::new(0xff14213d);
@@ -78,8 +78,11 @@ pub struct State {
     report: Value,
     excluded: Vec<String>,
     text_page: usize,
-    found: Vec<(String, String, bool)>,
-    found_list: Handle<SkiaLayout>,
+    crawling: bool,
+    // A newer build is on the server: the banner offers a reload.
+    update: bool,
+    // Pictures already shown once: drawn at once on later rebuilds, never faded again.
+    seen_images: HashSet<String>,
 }
 fn ink(s: impl Into<String>) -> Build<SkiaLabel> {
     SkiaLabel::new(s)
@@ -97,26 +100,11 @@ fn ink(s: impl Into<String>) -> Build<SkiaLabel> {
             if text.is_empty() {
                 return false;
             }
-            if let Some(id) = a.menu.take() {
-                cx.close_popup_window(id)
-            }
-            let mut copy = Handle::default();
-            let button = SkiaButton::new("Copy")
-                .height_request(44)
-                .width_request(120)
-                .background_color(PAPER)
-                .text_color(ACCENT)
-                .accessibility_role(Aria::MENU_ITEM)
-                .assign(&mut copy)
-                .on_tapped(move |_, a: &mut State, cx| {
-                    cx.set_clipboard(text.clone());
-                    if let Some(id) = a.menu.take() {
-                        cx.close_popup_window(id)
-                    }
-                });
-            a.menu =
-                Some(cx.open_popup_window(button, menu.location, PopupWindowOptions::default()));
-            cx.postpone_before_draw(move |_: &mut State, cx| cx.focus(Some(copy)));
+            context_menu(a, cx, menu.location, vec![(
+                "Copy",
+                "copy",
+                Box::new(move |cx: &mut Cx| cx.set_clipboard(text.clone())),
+            )]);
             true
         })
 }
@@ -138,6 +126,11 @@ fn live() -> Build<SkiaLabel> {
 fn stack() -> Build<SkiaLayout> {
     SkiaStack::new().fill_x().spacing(12)
 }
+// Buttons act on the left button only; the engine taps every button (games use them),
+// a right-click on a web page is expected to open a menu, not press the button.
+fn left_click(cx: &Cx) -> bool {
+    cx.gesture().is_none_or(|g| g.button == drawnui::MouseButton::Left)
+}
 fn button(s: impl Into<String>, f: impl FnMut(&mut State, &mut Cx) + 'static) -> Build<SkiaButton> {
     let mut run = f;
     SkiaButton::new(s)
@@ -152,7 +145,11 @@ fn button(s: impl Into<String>, f: impl FnMut(&mut State, &mut Cx) + 'static) ->
         .on_hovered(|me, _: &mut State, _, on| {
             me.set_background_color(if on { Color::new(0xffdbe5ff) } else { LIGHT })
         })
-        .on_tapped(move |_, a: &mut State, cx| run(a, cx))
+        .on_tapped(move |_, a: &mut State, cx| {
+            if left_click(cx) {
+                run(a, cx)
+            }
+        })
 }
 fn main_button(s: &str, mut run: impl FnMut(&mut State, &mut Cx) + 'static) -> Build<SkiaButton> {
     SkiaButton::new(s)
@@ -167,7 +164,11 @@ fn main_button(s: &str, mut run: impl FnMut(&mut State, &mut Cx) + 'static) -> B
         .on_hovered(|me, _: &mut State, _, on| {
             me.set_background_color(if on { Color::new(0xff193cb5) } else { ACCENT })
         })
-        .on_tapped(move |_, a: &mut State, cx| run(a, cx))
+        .on_tapped(move |_, a: &mut State, cx| {
+            if left_click(cx) {
+                run(a, cx)
+            }
+        })
 }
 fn field(label: &str, hint: &str, text: &str) -> Build<SkiaEditor> {
     SkiaEditor::new()
@@ -194,7 +195,14 @@ fn checked(
     on: bool,
     mut run: impl FnMut(&mut State, &mut Cx, bool) + 'static,
 ) -> Build<SkiaLayout> {
+    let mut handle = Handle::default();
+    // The checkbox exposes no getter: its state is kept here for the row's click.
+    let state = std::rc::Rc::new(std::cell::Cell::new(on));
+    let seen = state.clone();
     let cb = SkiaCheckbox::new()
+        .assign(&mut handle)
+        // Pointer clicks go to the row below; keyboard and screen readers still reach the box.
+        .input_transparent(true)
         .default_value(on)
         .width_request(26)
         .height_request(26)
@@ -205,6 +213,7 @@ fn checked(
         .accessibility_is_pressed(Some(on))
         .on_toggled(move |me, a: &mut State, cx, on| {
             me.set_accessibility_is_pressed(Some(on));
+            seen.set(on);
             run(a, cx, on)
         });
     SkiaGrid::new()
@@ -219,6 +228,19 @@ fn checked(
                 .vertical_options(LayoutOptions::Center)
                 .fill_x()
                 .accessibility_role(Aria::PRESENTATION),
+            // Takes every click on the row so a right-click never ticks the box; left toggles it.
+            // Keyboard and screen readers still reach the checkbox itself.
+            SkiaLayer::new()
+                .fill()
+                .column_span(2)
+                .background_color(Color::TRANSPARENT)
+                .on_tapped(move |_, _: &mut State, cx| {
+                    if left_click(cx) {
+                        if let Some(mut c) = cx.get_mut(handle) {
+                            c.set_is_toggled(!state.get())
+                        }
+                    }
+                }),
         ))
 }
 fn panel(content: Build<SkiaLayout>, pad: i32) -> Build<SkiaShape> {
@@ -230,6 +252,103 @@ fn panel(content: Build<SkiaLayout>, pad: i32) -> Build<SkiaShape> {
         .corner_radius(18)
         .padding(pad)
         .children(content)
+}
+// One look for every context menu: icon + caption rows in a bordered card.
+fn context_menu(a: &mut State, cx: &mut Cx, at: Point, items: Vec<(&'static str, &'static str, Box<dyn Fn(&mut Cx)>)>) {
+    if let Some(id) = a.menu.take() {
+        cx.close_popup_window(id)
+    }
+    let mut first = Handle::default();
+    let rows: Vec<Detached> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (title, symbol, run))| {
+            let b = SkiaButton::new(title)
+                .background_color(PAPER)
+                .accessibility_role(Aria::MENU_ITEM)
+                .on_hovered(|me, _: &mut State, _, on| {
+                    me.set_background_color(if on { LIGHT } else { PAPER })
+                })
+                .on_tapped(move |_, a: &mut State, cx| {
+                    if !left_click(cx) {
+                        return;
+                    }
+                    run(cx);
+                    if let Some(id) = a.menu.take() {
+                        cx.close_popup_window(id)
+                    }
+                });
+            let b = if i == 0 { b.assign(&mut first) } else { b };
+            SkiaLayer::new()
+                .width_request(210)
+                .height_request(40)
+                .children((
+                    b.fill_x().height_request(40).corner_radius(8).text_color(Color::TRANSPARENT),
+                    SkiaRow::new()
+                        .spacing(10)
+                        .padding((12, 0))
+                        .vertical_options(LayoutOptions::Center)
+                        .input_transparent(true)
+                        .children((
+                            icon(symbol, NAVY, 17),
+                            SkiaLabel::new(title)
+                                .font_size(14)
+                                .text_color(NAVY)
+                                .vertical_options(LayoutOptions::Center)
+                                .accessibility_role(Aria::PRESENTATION),
+                        )),
+                ))
+                .into()
+        })
+        .collect();
+    let list = SkiaShape::new()
+        .background_color(PAPER)
+        .stroke_color(EDGE)
+        .stroke_width(1)
+        .corner_radius(12)
+        .padding(5)
+        .accessibility_role(Aria::MENU)
+        .children(SkiaStack::new().spacing(0).children(rows));
+    a.menu = Some(cx.open_popup_window(list, at, PopupWindowOptions::default()));
+    cx.postpone_before_draw(move |_: &mut State, cx| cx.focus(Some(first)));
+}
+// Right-click on a share picture: copy its address, copy the picture, or save it.
+fn image_menu(a: &mut State, cx: &mut Cx, src: String, at: Point) {
+    let (u1, u2) = (src.clone(), src.clone());
+    context_menu(a, cx, at, vec![
+        ("Copy image URL", "link", Box::new(move |cx: &mut Cx| cx.set_clipboard(u1.clone()))),
+        ("Copy image", "copy", Box::new(move |_: &mut Cx| send(json!(["copyImage", u2])))),
+        ("Download image", "download", Box::new(move |_: &mut Cx| send(json!(["downloadImage", src])))),
+    ]);
+}
+// A button with an icon beside its caption; the button keeps focus, activation and its accessible name.
+fn iconed(b: Build<SkiaButton>, title: &str, symbol: &str, trailing: bool, color: Color) -> Build<SkiaLayout> {
+    let caption = SkiaLabel::new(title)
+        .font_family("Bold")
+        .font_size(14)
+        .text_color(color)
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::PRESENTATION);
+    let mark = icon(symbol, color, 17);
+    let parts: Vec<Detached> = if trailing {
+        vec![caption.into(), mark.into()]
+    } else {
+        vec![mark.into(), caption.into()]
+    };
+    SkiaLayer::new().fill_x().height_request(44).children((
+        b.fill_x().text_color(Color::TRANSPARENT),
+        SkiaRow::new().spacing(7).center().input_transparent(true).children(parts),
+    ))
+}
+fn step_pair(previous: Build<SkiaButton>, next: Build<SkiaButton>) -> Build<SkiaLayout> {
+    SkiaGrid::new()
+        .fill_x()
+        .column_definitions("*,*")
+        .column_spacing(8)
+        .children((
+            iconed(previous, "Previous", "left", false, ACCENT),
+            iconed(next, "Next", "right", true, ACCENT).column(1),
+        ))
 }
 fn pair(x: Build<SkiaButton>, y: Build<SkiaButton>) -> Build<SkiaLayout> {
     SkiaGrid::new()
@@ -263,13 +382,6 @@ fn nav(a: &State) -> Build<SkiaLayout> {
     if !a.overlay.is_empty() {
         children.push(button("Back", back).width_request(72).column(2).into());
     } else if a.screen == "result" {
-        children.push(
-            main_button("New scan", new_scan)
-                .height_request(44)
-                .width_request(116)
-                .column(2)
-                .into(),
-        );
     } else {
         if a.screen != "progress" && !a.scanning {
             children.push(
@@ -335,6 +447,12 @@ fn icon(name: &str, color: Color, size: i32) -> Build<SkiaSvg> {
         "user" => "M5 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
         "check" => "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6",
         "up" => "M6 15l6-6 6 6",
+        "left" => "M15 18l-6-6 6-6",
+        "right" => "M9 18l6-6-6-6",
+        "copy" => "M9 9h11v11H9z M5 15H4V4h11v1",
+        "plus" => "M12 5v14 M5 12h14",
+        "refresh" => "M20 11a8 8 0 1 0-2.3 5.7 M20 4v7h-7",
+        "image" => "M3 5h18v14H3z M3 16l5-5 5 5 3-3 5 5 M15.5 8.5h.01",
         _ => unreachable!(),
     };
     let svg = format!(
@@ -753,7 +871,12 @@ fn generate(a: &mut State, cx: &mut Cx) {
     a.main = a.url.clone();
     a.cards.clear();
     a.progress = "Checking robots.txt…".into();
-    a.found.clear();
+    a.data = Map::default();
+    a.excluded.clear();
+    a.note.clear();
+    a.offset = 0;
+    a.filter.clear();
+    a.crawling = true;
     a.screen = "progress".into();
     a.refresh(cx);
     send(json!([
@@ -809,6 +932,51 @@ impl State {
     }
 }
 fn page(a: &mut State) -> Build<SkiaLayout> {
+    let body = page_body(a);
+    if !a.update {
+        return SkiaLayer::new().fill().children(body);
+    }
+    let banner = SkiaShape::new()
+        .background_color(NAVY)
+        .corner_radius(14)
+        .padding((18, 10, 10, 10))
+        .horizontal_options(LayoutOptions::Center)
+        .vertical_options(LayoutOptions::End)
+        .margin((16, 0, 16, 20))
+        .accessibility_role(Aria::ALERT)
+        .children(
+            SkiaRow::new().spacing(12).children((
+                SkiaLabel::new("New version available")
+                    .font_family("Bold")
+                    .font_size(15)
+                    .text_color(PAPER)
+                    .vertical_options(LayoutOptions::Center),
+                iconed(main_button("Reload", |_, _| send(json!(["reload"]))).height_request(40), "Reload", "refresh", false, PAPER)
+                    .width_request(116)
+                    .height_request(40),
+                SkiaButton::new("×")
+                    .width_request(40)
+                    .height_request(40)
+                    .font_size(20)
+                    .corner_radius(10)
+                    .text_color(PAPER)
+                    .background_color(NAVY)
+                    .accessibility_label("Dismiss")
+                    .on_hovered(|me, _: &mut State, _, on| {
+                        me.set_background_color(if on { Color::new(0xff2a3550) } else { NAVY })
+                    })
+                    .on_tapped(|_, a: &mut State, cx| {
+                    if !left_click(cx) {
+                        return;
+                    }
+                        a.update = false;
+                        a.refresh(cx)
+                    }),
+            )),
+        );
+    SkiaLayer::new().fill().children((body, banner))
+}
+fn page_body(a: &mut State) -> Build<SkiaLayout> {
     let pinned = a.screen == "result";
     let content = if !a.overlay.is_empty() {
         overlay(a)
@@ -904,6 +1072,9 @@ pub fn ui() -> Ui<State> {
     .gestures(GesturesMode::Lock)
     .default_accessibility_role::<SkiaLabel>(Aria::TEXT)
     .default_accessibility_role::<SkiaButton>(Aria::BUTTON)
+    // A right-click that no control took: nothing. The browser's own menu has no use over a drawn
+    // app (its "Save image" / "Copy" would act on the whole canvas).
+    .on_context_menu(|_: &mut State, _, _| true)
     .on_canvas_resized(|a, size, cx| {
         let modes = (
             size.width < 620.,
@@ -962,6 +1133,23 @@ fn social(a: &State, url: &str, large: bool, detail: bool) -> Build<SkiaLayout> 
                     TransformAspect::AspectCover
                 })
                 .background_color(LIGHT)
+                // Fades in once its picture has loaded.
+                .opacity(if a.seen_images.contains(src) { 1.0 } else { 0.0 })
+                .on_success({
+                    let src = src.to_string();
+                    move |me, a: &mut State, cx, _| {
+                        if a.seen_images.insert(src.clone()) {
+                            cx.fade_to(me, 1.0, 250.0, drawnui::easing::cubic_out);
+                        }
+                    }
+                })
+                .on_context_menu({
+                    let src = src.to_string();
+                    move |_, a: &mut State, cx, menu| {
+                        image_menu(a, cx, src.clone(), menu.location);
+                        true
+                    }
+                })
                 .accessibility_label(
                     card["alt"]
                         .as_str()
@@ -1066,8 +1254,36 @@ fn hero_card(a: &State, url: &str) -> Build<SkiaShape> {
 }
 fn hero(a: &mut State) -> Build<SkiaLayout> {
     let mut view = stack().assign(&mut a.hero);
-    if !a.main.is_empty() {
-        view = view.children(hero_card(a, &a.main))
+    // Imported URL lists have no main page: the row still carries New scan.
+    if !a.main.is_empty() || a.screen == "result" {
+        let host = if a.main.is_empty() {
+            "Imported URLs".to_string()
+        } else {
+            a.main.split('/').nth(2).unwrap_or(&a.main).trim_start_matches("www.").to_string()
+        };
+        let mut head: Vec<Detached> = vec![SkiaLabel::new(host.clone())
+            .font_family("Bold")
+            .font_size(if a.narrow { 22 } else { 30 })
+            .text_color(NAVY)
+            .max_lines(1)
+            .vertical_options(LayoutOptions::Center)
+            .accessibility_role(Aria::HEADING)
+            .accessibility_label(format!("Results for {host}"))
+            .into()];
+        if a.screen == "result" {
+            head.push(
+                iconed(main_button("New scan", new_scan).height_request(44), "New scan", "plus", false, PAPER)
+                    .width_request(136)
+                    .column(1)
+                    .into(),
+            )
+        }
+        let row = SkiaGrid::new().fill_x().column_definitions("*,Auto").column_spacing(12).children(head);
+        view = if a.main.is_empty() {
+            view.children(row)
+        } else {
+            view.children((row, hero_card(a, &a.main)))
+        }
     }
     view
 }
@@ -1077,25 +1293,7 @@ fn progress(a: &mut State) -> Build<SkiaLayout> {
         heading("Crawling website"),
         live().observe(|me, a: &State| me.set_text(a.progress.clone())),
         button("Stop crawl", |_, _| send(json!(["stop"]))).fill_x(),
-        stack()
-            .spacing(8)
-            .assign(&mut a.found_list)
-            .accessibility_role(Aria::LIST)
-            .accessibility_label("Pages checked so far")
-            .children(a.found.iter().rev().map(found_row).collect::<Vec<_>>()),
     ))
-}
-// One checked page while the crawl runs, newest on top: title, address, and whether it goes in.
-fn found_row((url, title, excluded): &(String, String, bool)) -> Build<SkiaLayout> {
-    let status = if *excluded { "Excluded" } else { "Included" };
-    stack()
-        .spacing(2)
-        .accessibility_role(Aria::LIST_ITEM)
-        .accessibility_label(format!("{title}, {url}, {status}"))
-        .children((
-            strong(if title.is_empty() { url.clone() } else { title.clone() }).max_lines(1),
-            ink(format!("{status} · {url}")).font_size(13).text_color(MUTED).max_lines(1),
-        ))
 }
 fn visible(a: &State) -> Vec<usize> {
     let q = a.filter.to_lowercase();
@@ -1220,7 +1418,7 @@ fn rows(a: &mut State, matches: Vec<usize>) -> Build<SkiaLayout> {
             .into(),
         );
         entries.push(
-            pair(
+            step_pair(
                 button("Previous", |a, cx| {
                     a.offset = a.offset.saturating_sub(PAGE);
                     a.refresh(cx)
@@ -1264,6 +1462,14 @@ fn results(a: &mut State) -> Build<SkiaLayout> {
         )
     }
     if a.data.pages.is_empty() {
+        if a.crawling {
+            controls.push(
+                live()
+                    .observe(|me, a: &State| me.set_text(a.checks.clone()))
+                    .into(),
+            );
+            controls.push(button("Stop crawl", |_, _| send(json!(["stop"]))).fill_x().into());
+        }
         return stack().children((hero(a), panel(stack().children(controls), 14)));
     }
     controls.push(
@@ -1329,7 +1535,9 @@ fn results(a: &mut State) -> Build<SkiaLayout> {
     {
         controls.push(
             button(
-                if a.scanning {
+                if a.crawling {
+                    "Stop crawl"
+                } else if a.scanning {
                     "Stop checks"
                 } else {
                     "Check pages"
@@ -1441,6 +1649,9 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                         me.set_text_color(if on { Color::new(0xff193cb5) } else { ACCENT })
                     })
                     .on_tapped(|_, _: &mut State, cx| {
+                    if !left_click(cx) {
+                        return;
+                    }
                         cx.open_url("https://drawnui.net/articles/rust/")
                     })
                     .into(),
@@ -1491,7 +1702,7 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                 );
                 if a.excluded.len() > 1 {
                     pieces.push(
-                        pair(
+                        step_pair(
                             button("Previous", move |a, cx| {
                                 show_text(
                                     a,
@@ -1530,10 +1741,15 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                 }
                 if !text.is_empty() {
                     pieces.push(
-                        button("Copy text", |a, cx| {
-                            cx.set_clipboard(a.report["text"].as_str().unwrap_or("").to_string())
-                        })
-                        .fill_x()
+                        iconed(
+                            button("Copy text", |a, cx| {
+                                cx.set_clipboard(a.report["text"].as_str().unwrap_or("").to_string())
+                            }),
+                            "Copy text",
+                            "copy",
+                            false,
+                            ACCENT,
+                        )
                         .into(),
                     );
                     let start = a.text_page * 3000;
@@ -1544,7 +1760,7 @@ fn overlay(a: &State) -> Build<SkiaLayout> {
                             strong(format!("Text · {} of {}", a.text_page + 1, count)).into(),
                         );
                         pieces.push(
-                            pair(
+                            step_pair(
                                 button("Previous", |a, cx| {
                                     a.text_page = a.text_page.saturating_sub(1);
                                     a.refresh(cx)
@@ -1616,15 +1832,40 @@ impl State {
             }
             "progress" => {
                 self.progress = format!("{}\n{}", arg(), v[2].as_str().unwrap_or(""));
+                if self.crawling && self.screen == "result" {
+                    self.checks = arg()
+                }
                 return;
             }
+            // A crawled page, sent as soon as it is read: the results screen fills while the crawl runs.
             "found" => {
-                let row = (arg(), v[2]["title"].as_str().unwrap_or("").to_owned(), v[2]["excluded"] == true);
-                if self.screen == "progress" && self.overlay.is_empty() {
-                    cx.insert_child(self.found_list, 0, found_row(&row));
+                if !self.crawling {
+                    return;
                 }
-                self.found.push(row);
-                return;
+                let url = arg();
+                self.cards.insert(url.clone(), v[2].clone());
+                let opening = self.screen != "result";
+                if opening {
+                    self.screen = "result".into();
+                    self.scanning = true;
+                    self.checks = self.progress.lines().next().unwrap_or("").into();
+                }
+                if v[2]["excluded"] == true {
+                    self.excluded.push(url);
+                    // The button with the count appears with the first excluded page.
+                    if !opening && self.excluded.len() > 1 {
+                        return;
+                    }
+                } else {
+                    let first = self.data.pages.is_empty();
+                    self.data.call(json!(["pages", [[url, v[3].as_str().unwrap_or("")]]]));
+                    if !opening && !first {
+                        if self.overlay.is_empty() && self.filter.is_empty() && self.shown.len() < PAGE {
+                            update_list(self, cx)
+                        }
+                        return;
+                    }
+                }
             }
             "card" | "checked" if !self.scanning => return,
             "main" | "card" => {
@@ -1655,8 +1896,20 @@ impl State {
                 return;
             }
             "results" => {
+                let live = self.crawling && self.screen == "result";
+                let unselected: HashSet<String> = (0..self.data.pages.len())
+                    .filter(|i| !self.data.selected.contains(i))
+                    .map(|i| self.data.pages[i].0.clone())
+                    .collect();
+                self.crawling = false;
+                self.scanning = false;
                 self.data = Map::default();
                 self.data.call(json!(["pages", v[1]["pages"]]));
+                for (i, (url, _)) in self.data.pages.iter().enumerate() {
+                    if unselected.contains(url) {
+                        self.data.selected.remove(&i);
+                    }
+                }
                 self.cards.clear();
                 self.excluded.clear();
                 for pair in v[1]["cards"].as_array().into_iter().flatten() {
@@ -1677,14 +1930,20 @@ impl State {
                     .join(" · ");
                 self.screen = "result".into();
                 self.overlay.clear();
-                self.offset = 0;
-                self.filter.clear();
+                if !live {
+                    self.offset = 0;
+                    self.filter.clear();
+                }
                 self.plain = false;
                 self.checks.clear()
             }
             "checked" => {
                 self.scanning = false;
                 self.checks = arg()
+            }
+            "update" => {
+                self.update = true;
+                // the page rebuilds below and shows the banner
             }
             "storage" => {
                 self.checks = arg();
@@ -1699,6 +1958,8 @@ impl State {
                 self.message.clear()
             }
             "error" => {
+                self.crawling = false;
+                self.scanning = false;
                 self.message = arg();
                 self.screen.clear();
                 self.overlay.clear()

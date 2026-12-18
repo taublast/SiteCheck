@@ -76,11 +76,16 @@ async function request(url,signal){
  catch(e){
  // Sites without CORS headers are read through SiteCheck's own worker (worker/worker.js).
  if(signal.aborted||!(e instanceof TypeError))throw e
- r=await fetch('https://sitecheck.drawnui.net/fetch?url='+encodeURIComponent(url),options).catch(()=>{throw e})
+ r=await fetch('/fetch?url='+encodeURIComponent(url),options).catch(()=>{throw e})
  if(r.headers.has('X-Proxy-Error')&&r.status!==429)throw Error(await r.text())
  }
  if(r.status===429||r.status===503)throw Error('Site requested a pause (HTTP '+r.status+'). Try again later.')
  return r
+}
+async function imageBlob(url){
+ const r=await request(url,new AbortController().signal)
+ if(!r.ok)throw Error('HTTP '+r.status)
+ return r.blob()
 }
 async function read(r){
  const reader=r.body.getReader(),decoder=new TextDecoder();let out='',size=0
@@ -259,7 +264,7 @@ async function crawl(seed,signal,max,depth,delay,keep,modified){
  try{duplicate=!!canonical&&normalize(canonical,base,keep).href!==url}catch{}
  if(!duplicate&&!directives.some(x=>['none','noindex'].includes(x)))rows.push([url,modified?date(r.headers.get('last-modified')):''])
  else {meta.excluded=true;skipped++}
- emit('found',url,{title:meta.title,excluded:!!meta.excluded})
+ emit('found',url,meta,meta.excluded?'':rows.at(-1)[1])
  if(level>=depth||directives.some(x=>['none','nofollow'].includes(x)))continue
  const links=[]
  for(const a of doc.querySelectorAll('a[href],area[href]')){
@@ -326,7 +331,7 @@ function finish(rows){
  const pages=Array.from(new Map(rows.map(row=>[row[0],row])).values())
  if(!pages.length&&!cards.size)throw Error(issues[0]||'No indexable pages found.')
  activeRecord={time:Date.now(),pages,issues,cards:[...cards],mainURL:cards.keys().next().value||''}
- emit('results',activeRecord);if(pages.length)save(activeRecord)
+ emit('results',activeRecord);if(pages.length)save(activeRecord);setTimeout(checkVersion,1000)
 }
 async function inspect(urls,delay,signal,textOnly=false){
  const origin=normalize(urls[0]).origin
@@ -371,11 +376,22 @@ async function execute([action,arg,...options]){
  case 'text':return emit('text',arg,reports.get(arg)||{})
  case 'fetchText':return fetchText(arg,options[0])
  case 'stop':controller?.abort();return
+ case 'reload':location.reload();return
  case 'download':{
  const a=document.createElement('a')
  a.href=URL.createObjectURL(new Blob([arg],{type:options[0]==='xml'?'application/xml':'text/plain'}))
  a.download='sitemap.'+options[0];a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);return
  }
+ case 'copyImage':{
+ // Clipboards take PNG: the picture is redrawn as PNG. The write starts now, inside the click.
+ const png=imageBlob(arg).then(b=>createImageBitmap(b)).then(bmp=>{const c=new OffscreenCanvas(bmp.width,bmp.height);c.getContext('2d').drawImage(bmp,0,0);return c.convertToBlob({type:'image/png'})})
+ return navigator.clipboard.write([new ClipboardItem({'image/png':png})]).then(()=>emit('storage','Image copied.'),e=>emit('storage','Could not copy image: '+e.message))
+ }
+ case 'downloadImage':
+ return imageBlob(arg).then(b=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(b)
+ a.download=decodeURIComponent(new URL(arg).pathname.split('/').pop()||'image')||'image';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+ },e=>emit('storage','Could not download image: '+e.message))
  case 'history':return emit('history',historyData().map(r=>[new URL(r.pages[0][0]).host,r.pages.length,new Date(r.time).toLocaleString()]))
  case 'clear':localStorage.removeItem(historyKey);localStorage.removeItem(legacyKey);return emit('history',[])
  case 'restore':
@@ -409,10 +425,22 @@ async function execute([action,arg,...options]){
  }
  }catch(e){emit('error',e instanceof TypeError?'Cannot read site. Check URL or import URLs.':e.message)}
 }
+// New build on the server: the page carries its build stamp, version.json the newest one.
+// Checked when the tab comes back, every 30 minutes and after a scan; never during a crawl.
+let updateShown=false
+async function checkVersion(){
+ if(updateShown||!window.siteVersion||location.protocol==='file:'||controller)return
+ try{
+ const v=(await (await fetch('version.json?t='+Date.now(),{cache:'no-store'})).json()).version
+ if(v&&v!==window.siteVersion){updateShown=true;emit('update')}
+ }catch{}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion()})
+setInterval(checkVersion,30*60*1000)
 window.sitecheckDispatch=()=>{for(const command of rust('commands'))execute(command)}
 DrawnUi.start({canvas:document.getElementById('canvas'),create:createDrawnUi,
  // Share pictures come from other sites, most without CORS headers: read them through SiteCheck's worker.
- resolveAsset:u=>/^https?:/i.test(u)&&location.origin==='https://sitecheck.drawnui.net'&&new URL(u).origin!==location.origin?'/fetch?url='+encodeURIComponent(u):undefined
+ resolveAsset:u=>/^https?:/i.test(u)&&location.protocol!=='file:'&&new URL(u).origin!==location.origin?'/fetch?url='+encodeURIComponent(u):undefined
 })
 .then(h=>{host=h;const b=document.getElementById('boot');b.classList.add('out');setTimeout(()=>b.remove(),300)})
 .catch(e=>{document.querySelector('#boot span').textContent='Could not start DrawnUI SiteCheck.';document.querySelector('#boot i').remove();console.error(e)})

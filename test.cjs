@@ -68,6 +68,7 @@ const server=http.createServer((req,res)=>{
  const u=req.url
  const path='dist'+(u==='/'?'/index.html':u)
  if(/^\/[\w.-]+$/.test(path.slice(4))&&!['/robots.txt','/sitemap.xml'].includes(u)&&fs.existsSync(path)){res.setHeader('Content-Type',({wasm:'application/wasm',js:'text/javascript',html:'text/html',css:'text/css',svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',txt:'text/plain',ico:'image/x-icon',webmanifest:'application/manifest+json'})[path.split('.').pop()]);return res.end(fs.readFileSync(path))}
+ if(u.startsWith('/version.json?')){res.setHeader('Content-Type','application/json');return res.end(fs.readFileSync('dist/version.json'))}
  if(u==='/photo.svg'){res.setHeader('Content-Type','image/svg+xml');return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="teal"/></svg>')}
  hits.push(u);times.push(Date.now())
  res.setHeader('Content-Type','text/html')
@@ -165,6 +166,8 @@ server.listen(0,'127.0.0.1',async()=>{
  await see('Stop crawl')
  await page.getByText('OG first & foremost',{exact:true}).first().waitFor()
  assert(await control('Stop crawl').count())
+ // Results fill in while the crawl runs; wait for its end.
+ await control('Stop crawl').waitFor({state:'detached',timeout:60000})
  await see('2 of 2 URLs selected','heading')
  assert.deepEqual(hits,['/robots.txt','/test','/abc','/404','/noindex'])
  await activate('Crawler text for '+base+'/test')
